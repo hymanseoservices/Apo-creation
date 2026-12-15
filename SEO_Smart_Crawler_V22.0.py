@@ -2842,7 +2842,7 @@ def _v22_fetch(url, delay=0, proxy_url="", use_browser=False):
             return browser_soup, url, None
     return None, None, last_error
 
-def _v22_sitemap_candidates(root, delay, proxy_url, use_browser):
+def _v22_sitemap_candidates(root, delay, proxy_url, use_browser, tick=None):
     """Read robots.txt sitemap declarations, then standard sitemap.xml; follow index files."""
     candidates, seen_maps, page_urls = [], set(), set()
     robots_url = urljoin(root + "/", "robots.txt")
@@ -2865,6 +2865,8 @@ def _v22_sitemap_candidates(root, delay, proxy_url, use_browser):
             continue
         seen_maps.add(sitemap_url)
         soup, _, err = _v22_fetch(sitemap_url, 0, proxy_url, use_browser)
+        if tick:
+            tick()
         if not soup:
             continue
         for loc in soup.find_all("loc"):
@@ -2885,12 +2887,15 @@ def _v22_sitemap_candidates(root, delay, proxy_url, use_browser):
 
 def v22_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
                   use_contact_pages=True, proxy_url="", progress_cb=None,
-                  cancel_event=None):
-    scan = {
+                  cancel_event=None, scan_state=None):
+    # scan_state (V23): optional dict owned by the caller. The scan writes into it,
+    # so if the caller skips a stuck site the partial results are still readable.
+    scan = scan_state if scan_state is not None else {}
+    scan.update({
         "emails": {}, "pages": [], "page_log": [], "errors": [], "title": "",
         "is_live": False, "socials": set(), "phones": set(),
         "is_vendor": False, "vendor_reason": "", "kinds": set(), "root_domain": "",
-    }
+    })
     say = progress_cb or (lambda *args, **kwargs: None)
     is_cancelled = lambda: bool(cancel_event and cancel_event.is_set())
     norm = ensure_url(website)
@@ -2940,6 +2945,7 @@ def v22_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
                 scan["vendor_reason"] = (scan["vendor_reason"] + "; " + reason).strip("; ")
 
     absorb(final_url or norm, home_soup, "Homepage")
+    say("homepage", {"completed": 1, "current_url": final_url or norm, "emails_found": len(scan["emails"])})
     if not use_contact_pages or is_cancelled():
         return scan
 
@@ -2959,7 +2965,8 @@ def v22_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
         add_candidate(urljoin(final_url or norm, anchor["href"]), label)
 
     # Sitemap discovery is bounded and filtered to approved categories only.
-    for sitemap_url in _v22_sitemap_candidates(root, delay, proxy_url, use_browser):
+    _tick = lambda: say("sitemap", {"completed": 1, "current_url": root, "emails_found": len(scan["emails"])})
+    for sitemap_url in _v22_sitemap_candidates(root, delay, proxy_url, use_browser, tick=_tick):
         add_candidate(sitemap_url)
 
     # Add only the agreed core fallback paths when a category has no discovered URL.
@@ -3016,11 +3023,11 @@ def v22_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
 # V22 keeps the public scanner name used by the existing UI and other tools.
 def v21_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
                   use_contact_pages=True, proxy_url="", progress_cb=None,
-                  cancel_event=None):
+                  cancel_event=None, scan_state=None):
     return v22_scan_site(
         website, delay=delay, use_browser=use_browser, max_pages=max_pages,
         use_contact_pages=use_contact_pages, proxy_url=proxy_url,
-        progress_cb=progress_cb, cancel_event=cancel_event,
+        progress_cb=progress_cb, cancel_event=cancel_event, scan_state=scan_state,
     )
 
 
@@ -3079,6 +3086,13 @@ def v21_build_record(website, scan, extra=None):
         status_label = "No public email found"
 
     kinds = sorted(scan.get("kinds", set()))
+
+    # V23: a site is "Failed" when it could not be checked (timeout / homepage unreachable / crash).
+    fail_reason = scan.get("fail_reason") or ""
+    if not fail_reason and not is_live:
+        _errs = scan.get("errors") or []
+        fail_reason = str(_errs[0] if _errs else "Homepage not reachable")[:200]
+
     rec = {
         "Website": website,
         "Root Domain": site_root,
@@ -3086,6 +3100,8 @@ def v21_build_record(website, scan, extra=None):
         "Site Type": "Vendor / Guest-Post Site" if is_vendor else "Genuine Site",
         "Quality": quality,
         "Status": status_label,
+        "Check Status": "Failed - Not Checked" if fail_reason else "Checked",
+        "Fail Reason": fail_reason,
         "Best Email": best["email"] if best else "",
         "Best Email Group": best["group"] if best else "",
         "Best Email Type": best["cat"] if best else "",
@@ -3125,6 +3141,185 @@ def v21_build_record(website, scan, extra=None):
     if extra:
         rec.update(extra)
     return rec
+
+# =========================================================
+# 14B. V23 — STUCK-SITE WATCHDOG, FAILED-SITE TRACKING & RE-CHECK
+# =========================================================
+# A site is "stuck" only when it makes NO progress for `stuck_seconds`
+# (no homepage / sitemap / page completed). Fast sites are never touched.
+V23_STUCK_SECONDS_DEFAULT = 15
+V23_QUALITY_ORDER = {
+    "A • Same Domain Priority": 0,
+    "B • Same Domain Outreach Role": 1,
+    "C • Same Domain Support": 2,
+    "D • Gmail / Free Mail": 3,
+    "E • Other Domain": 4,
+    "Vendor Site": 5,
+    "—": 6,
+}
+
+def v23_sort_results(df):
+    if df is None or df.empty or "Quality" not in df.columns:
+        return df
+    return df.sort_values("Quality", key=lambda col: col.map(V23_QUALITY_ORDER)).reset_index(drop=True)
+
+def v23_parse_proxy(proxy_input):
+    """Returns (proxy_url, error_message). Blank input = direct connection."""
+    proxy_input = (proxy_input or "").strip()
+    if not proxy_input:
+        return "", None
+    candidate = proxy_input if "://" in proxy_input else "http://" + proxy_input
+    try:
+        parsed = urlparse(candidate)
+        ok = parsed.scheme.lower() in ("http", "https") and parsed.hostname and parsed.port
+    except ValueError:
+        ok = False
+    if not ok:
+        return "", "Invalid proxy. Format: http://username:password@host:port"
+    return candidate, None
+
+def v23_snapshot_scan(scan_state):
+    """Safe copy of a (possibly still-running) scan dict."""
+    snap = {
+        "emails": {}, "pages": [], "page_log": [], "errors": [], "title": "",
+        "is_live": False, "socials": set(), "phones": set(),
+        "is_vendor": False, "vendor_reason": "", "kinds": set(), "root_domain": "",
+    }
+    for key, default in list(snap.items()):
+        try:
+            val = scan_state.get(key, default)
+            if isinstance(val, dict):
+                val = dict(val)
+            elif isinstance(val, list):
+                val = list(val)
+            elif isinstance(val, set):
+                val = set(val)
+            snap[key] = val
+        except RuntimeError:
+            snap[key] = default
+    return snap
+
+def v23_scan_with_watchdog(site, stuck_seconds, progress_cb=None, **scan_kwargs):
+    """
+    Runs v21_scan_site in a helper thread and watches its progress.
+    If there is no progress for `stuck_seconds`, the site is skipped (the pool slot is
+    freed immediately), partial results are kept and `fail_reason` is set.
+    """
+    stuck_seconds = max(1, int(stuck_seconds))
+    beat = {"t": time.time()}
+    cancel = threading.Event()
+    state, box = {}, {}
+
+    def _cb(event, payload):
+        beat["t"] = time.time()
+        if progress_cb:
+            progress_cb(event, payload)
+
+    def _runner():
+        try:
+            box["scan"] = v21_scan_site(
+                site, cancel_event=cancel, scan_state=state, progress_cb=_cb, **scan_kwargs
+            )
+        except Exception as exc:
+            box["error"] = str(exc)[:150]
+
+    worker = threading.Thread(target=_runner, daemon=True)
+    worker.start()
+
+    stalled = False
+    while worker.is_alive():
+        worker.join(0.5)
+        if worker.is_alive() and (time.time() - beat["t"]) > stuck_seconds:
+            stalled = True
+            cancel.set()  # tells the abandoned scan to stop at its next checkpoint
+            break
+
+    if stalled:
+        scan = v23_snapshot_scan(state)
+        if scan["is_live"]:
+            reason = (f"Timeout: stuck {stuck_seconds}s after {len(scan['pages'])} page(s) "
+                      f"- skipped (partial emails kept)")
+        else:
+            reason = f"Timeout: homepage stuck {stuck_seconds}s - skipped"
+        scan["errors"].append(reason)
+        scan["fail_reason"] = reason
+        return scan
+
+    if "error" in box:
+        scan = v23_snapshot_scan(state)
+        reason = f"Error: {box['error']}"
+        scan["errors"].append(reason)
+        scan["fail_reason"] = reason
+        return scan
+
+    return box["scan"]
+
+def v23_run_email_scan(urls, backlink_map, *, email_delay, use_browser, max_pages,
+                       use_contact_pages, proxy_url, workers, stuck_seconds,
+                       progress, monitor):
+    """Scans `urls` in parallel. Returns (records, start_time). Used by Start and Re-check."""
+    records, t0 = [], time.time()
+    worker_lock = threading.Lock()
+    worker_status = {
+        site: {"status": "Queued", "current_url": "", "pages": 0, "emails": 0, "error": ""}
+        for site in urls
+    }
+    st.session_state.email_worker_status = worker_status
+
+    def _job(site):
+        def _progress(event, payload):
+            with worker_lock:
+                state = worker_status.setdefault(site, {})
+                state["status"] = "Running"
+                state["current_url"] = payload.get("current_url", state.get("current_url", ""))
+                state["pages"] = payload.get("completed", state.get("pages", 0))
+                state["emails"] = payload.get("emails_found", state.get("emails", 0))
+        with worker_lock:
+            worker_status[site]["status"] = "Running"
+        scan = v23_scan_with_watchdog(
+            site, stuck_seconds, progress_cb=_progress,
+            delay=email_delay, use_browser=use_browser, max_pages=int(max_pages),
+            use_contact_pages=use_contact_pages, proxy_url=proxy_url,
+        )
+        rec = v21_build_record(site, scan, backlink_map.get(site))
+        with worker_lock:
+            failed = rec.get("Check Status") != "Checked"
+            if failed:
+                worker_status[site]["status"] = "Failed"
+                worker_status[site]["error"] = rec.get("Fail Reason", "")
+            else:
+                worker_status[site]["status"] = "Completed" if not scan.get("errors") else "Completed with errors"
+                worker_status[site]["error"] = " | ".join(scan.get("errors", [])[:2])
+            worker_status[site]["emails"] = len(scan.get("emails", {}))
+            worker_status[site]["pages"] = len(scan.get("pages", []))
+        return rec
+
+    try:
+        n_workers = 1 if use_browser else int(workers)
+        with ThreadPoolExecutor(max_workers=n_workers) as ex:
+            futs = {ex.submit(_job, site): site for site in urls}
+            for i, f in enumerate(as_completed(futs), start=1):
+                site = futs[f]
+                try:
+                    records.append(f.result())
+                except Exception as exc:
+                    with worker_lock:
+                        worker_status[site].update({"status": "Failed", "error": str(exc)[:180]})
+                    records.append(v21_build_record(
+                        site,
+                        {"emails": {}, "errors": [str(exc)[:150]], "pages": [], "page_log": [],
+                         "socials": set(), "phones": set(), "title": "", "is_live": False,
+                         "kinds": set(), "fail_reason": f"Error: {str(exc)[:150]}"},
+                        backlink_map.get(site),
+                    ))
+                progress.progress(i / len(urls), text=f"Done {i}/{len(urls)} • {round(time.time() - t0, 1)}s • last: {site}")
+                with worker_lock:
+                    snapshot = [{"Website": k, **v} for k, v in worker_status.items()]
+                monitor.dataframe(pd.DataFrame(snapshot), use_container_width=True, hide_index=True)
+    finally:
+        st.session_state.email_scan_running = False
+    return records, t0
+
 
 def v21_self_test():
     """Offline check: python mein is function ko call karke output dekhein."""
@@ -4493,13 +4688,20 @@ elif page == "📧 Email Extraction":
                 urls = parse_raw_url_list(manual_urls.splitlines())
                 backlink_map = {}
 
-        o1, o2, o3 = st.columns(3)
+        o1, o2, o3, o4 = st.columns(4)
         with o1:
             scan_contacts = st.checkbox("Deep scan (Contact / Terms / Privacy / About / Advertise)", value=True)
         with o2:
             max_pages_site = st.number_input("Max pages per website", 5, 80, 25)
         with o3:
             workers = st.number_input("Sites ek saath (slow & safe = 2 se 3)", 1, 10, 3, disabled=use_browser)
+        with o4:
+            stuck_seconds = st.number_input(
+                "Stuck site timeout (sec)", 5, 180, V23_STUCK_SECONDS_DEFAULT,
+                help="Agar kisi site par itne seconds tak koi progress na ho to sirf wahi site skip hogi "
+                     "aur 'Failed' mark hogi. Tez sites par koi asar nahi. "
+                     "Playwright (browser) mode mein isay 30+ rakhein.",
+            )
         dedupe_root = st.checkbox("Ek root domain ko sirf ek dafa scan karo", value=True)
 
         # Optional proxy is applied only while Email Extraction is running.
@@ -4541,72 +4743,24 @@ elif page == "📧 Email Extraction":
 
                 progress = st.progress(0, text="Scan shuru ho raha hai...")
                 monitor = st.empty()
-                records, t0 = [], time.time()
-                worker_lock = threading.Lock()
-                worker_status = {site: {"status": "Queued", "current_url": "", "pages": 0, "emails": 0, "error": ""} for site in urls}
-                st.session_state.email_worker_status = worker_status
-
-                def _job(site):
-                    def _progress(event, payload):
-                        with worker_lock:
-                            state = worker_status.setdefault(site, {})
-                            state["status"] = "Running"
-                            state["current_url"] = payload.get("current_url", state.get("current_url", ""))
-                            state["pages"] = payload.get("completed", state.get("pages", 0))
-                            state["emails"] = payload.get("emails_found", state.get("emails", 0))
-                    with worker_lock:
-                        worker_status[site]["status"] = "Running"
-                    scan = v21_scan_site(
-                        site, delay=email_delay, use_browser=use_browser,
-                        max_pages=int(max_pages_site), use_contact_pages=scan_contacts,
-                        proxy_url=proxy_url, progress_cb=_progress,
-                    )
-                    rec = v21_build_record(site, scan, backlink_map.get(site))
-                    with worker_lock:
-                        worker_status[site]["status"] = "Completed" if not scan.get("errors") else "Completed with errors"
-                        worker_status[site]["emails"] = len(scan.get("emails", {}))
-                        worker_status[site]["pages"] = len(scan.get("pages", []))
-                        worker_status[site]["error"] = " | ".join(scan.get("errors", [])[:2])
-                    return rec
-
-                try:
-                    n_workers = 1 if use_browser else int(workers)
-                    with ThreadPoolExecutor(max_workers=n_workers) as ex:
-                        futs = {ex.submit(_job, site): site for site in urls}
-                        for i, f in enumerate(as_completed(futs), start=1):
-                            site = futs[f]
-                            try:
-                                records.append(f.result())
-                            except Exception as exc:
-                                with worker_lock:
-                                    worker_status[site].update({"status": "Failed", "error": str(exc)[:180]})
-                                records.append(v21_build_record(
-                                    site, {"emails": {}, "errors": [str(exc)[:150]], "pages": [], "page_log": [],
-                                     "socials": set(), "phones": set(), "title": "", "is_live": False, "kinds": set()},
-                                ))
-                            progress.progress(i / len(urls), text=f"Done {i}/{len(urls)} • {round(time.time() - t0, 1)}s • last: {site}")
-                            with worker_lock:
-                                snapshot = [{"Website": k, **v} for k, v in worker_status.items()]
-                            monitor.dataframe(pd.DataFrame(snapshot), use_container_width=True, hide_index=True)
-                finally:
-                    st.session_state.email_scan_running = False
+                records, t0 = v23_run_email_scan(
+                    urls, backlink_map,
+                    email_delay=email_delay, use_browser=use_browser,
+                    max_pages=int(max_pages_site), use_contact_pages=scan_contacts,
+                    proxy_url=proxy_url, workers=int(workers),
+                    stuck_seconds=int(stuck_seconds),
+                    progress=progress, monitor=monitor,
+                )
                 progress.empty()
 
-                result_df = pd.DataFrame(records)
-                quality_order = {
-                    "A • Same Domain Priority": 0,
-                    "B • Same Domain Outreach Role": 1,
-                    "C • Same Domain Support": 2,
-                    "D • Gmail / Free Mail": 3,
-                    "E • Other Domain": 4,
-                    "Vendor Site": 5,
-                    "—": 6,
-                }
-                result_df = result_df.sort_values("Quality", key=lambda s: s.map(quality_order)).reset_index(drop=True)
+                result_df = v23_sort_results(pd.DataFrame(records))
                 st.session_state.email_df = result_df
                 total_emails_found = int(result_df["Email Count"].sum()) if not result_df.empty else 0
                 record_scan_history("Email Extraction", f"{len(records)} websites", total_emails_found, len(records))
                 st.success(f"Completed {len(records)} websites in {round(time.time() - t0, 1)}s — {total_emails_found} emails found.")
+                failed_now = int((result_df["Check Status"] != "Checked").sum()) if "Check Status" in result_df.columns else 0
+                if failed_now:
+                    st.warning(f"⚠️ {failed_now} site(s) fail / timeout hui hain — neeche 'Failed / Unchecked Sites' section se download ya dobara check karein.")
 
     if st.session_state.email_df is not None:
         email_df = st.session_state.email_df
@@ -4617,6 +4771,68 @@ elif page == "📧 Email Extraction":
         c4.metric("Same Domain Emails", int(email_df["Same Domain Count"].sum()))
         c5.metric("Gmail / Free Mail", int(email_df["Free Mail Count"].sum()))
         c6.metric("Other Domain", int(email_df["Other Domain Count"].sum()))
+
+        # ---------- V23: Failed / Unchecked sites (download + re-check) ----------
+        if st.session_state.get("email_retry_msg"):
+            st.success(st.session_state.pop("email_retry_msg"))
+        if "Check Status" in email_df.columns:
+            failed_df = email_df[email_df["Check Status"] != "Checked"]
+        else:
+            failed_df = email_df.iloc[0:0]
+        if not failed_df.empty:
+            with st.container(border=True):
+                st.markdown(f"#### ⚠️ Failed / Unchecked Sites ({len(failed_df)})")
+                st.caption("In sites ki checking poori nahi hui (timeout / homepage na khula). "
+                           "Neeche se sirf inhi ki list download karein ya sirf inhi ko dobara check karwayein.")
+                failed_cols = ["Website", "Check Status", "Fail Reason", "Site Status", "Pages Scanned", "Email Count", "Errors"]
+                failed_view = failed_df[[c for c in failed_cols if c in failed_df.columns]].reset_index(drop=True)
+                st.dataframe(failed_view, use_container_width=True, hide_index=True)
+
+                fb1, fb2, fb3 = st.columns(3)
+                fb1.download_button(
+                    "⬇️ Failed Sites (.xlsx)", dataframe_to_excel(failed_view, "Failed Sites"),
+                    "failed_sites.xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True, key="em_failed_dl_xlsx",
+                )
+                fb2.download_button(
+                    "⬇️ Failed Sites (.csv)", failed_view.to_csv(index=False).encode("utf-8-sig"),
+                    "failed_sites.csv", "text/csv",
+                    use_container_width=True, key="em_failed_dl_csv",
+                )
+                if fb3.button("🔁 Re-check Failed Sites Only", type="primary", use_container_width=True, key="em_failed_retry"):
+                    retry_proxy, retry_proxy_err = v23_parse_proxy(proxy_input)
+                    if retry_proxy_err:
+                        st.error(retry_proxy_err)
+                    else:
+                        retry_urls = failed_df["Website"].tolist()
+                        progress = st.progress(0, text="Failed sites dobara check ho rahi hain...")
+                        monitor = st.empty()
+                        new_records, retry_t0 = v23_run_email_scan(
+                            retry_urls, backlink_map,
+                            email_delay=email_delay, use_browser=use_browser,
+                            max_pages=int(max_pages_site), use_contact_pages=scan_contacts,
+                            proxy_url=retry_proxy, workers=int(workers),
+                            stuck_seconds=int(stuck_seconds),
+                            progress=progress, monitor=monitor,
+                        )
+                        progress.empty()
+                        new_df = pd.DataFrame(new_records)
+                        merged = pd.concat(
+                            [email_df[~email_df["Website"].isin(retry_urls)], new_df],
+                            ignore_index=True,
+                        )
+                        st.session_state.email_df = v23_sort_results(merged)
+                        still_failed = int((new_df["Check Status"] != "Checked").sum())
+                        record_scan_history(
+                            "Email Extraction", f"{len(new_records)} websites (re-check)",
+                            int(new_df["Email Count"].sum()), len(new_records),
+                        )
+                        st.session_state.email_retry_msg = (
+                            f"Re-check complete in {round(time.time() - retry_t0, 1)}s — "
+                            f"{len(new_records) - still_failed} recovered, {still_failed} still failed."
+                        )
+                        st.rerun()
 
         with st.container(border=True):
             st.markdown("#### 🔍 Filter & Sort")
@@ -4702,6 +4918,7 @@ elif page == "📧 Email Extraction":
                 "Other Role Emails (Same Domain)", "Support Emails (Same Domain)",
                 "Gmail / Free Mail Emails", "Other Domain Emails",
                 "Email Count", "Hidden / Obfuscated Count", "Pages Covered", "Status",
+                "Check Status", "Fail Reason",
             ]
             outreach_df = display_email_df[[c for c in outreach_cols if c in display_email_df.columns]].copy()
 
