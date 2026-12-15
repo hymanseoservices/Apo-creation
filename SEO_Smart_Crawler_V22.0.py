@@ -799,21 +799,44 @@ def _page_text_next(tag):
     return clean_text(tag.get_text(" ", strip=True)).lower()
 
 def find_next_page(soup, current_url, page_number):
+    """'Next' page tabhi maana jayega jab pakka nishaan ho:
+    <link rel="next">, rel="next" wala link, ya pagination zone ke andar ka Next button.
+    Menu / slider / category ke links ab page nahi ginte."""
+    cur = normalize_url(current_url)
     ranked = []
+
+    # <link rel="next"> sabse pakka sanket hai
+    link_next = soup.find("link", rel="next")
+    if link_next and link_next.get("href"):
+        href = normalize_url(urljoin(current_url, link_next["href"]))
+        if href and href != cur and same_domain(href, current_url):
+            return href
+
     for tag in soup.find_all("a", href=True):
         href = normalize_url(urljoin(current_url, tag["href"]))
-        if not href or href == normalize_url(current_url) or not same_domain(href, current_url):
+        if not href or href == cur or not same_domain(href, current_url):
             continue
         rel = tag.get("rel", [])
         rel_text = " ".join(rel).lower() if isinstance(rel, list) else str(rel).lower()
+        is_rel_next = "next" in rel_text.split()
+        in_zone = _in_pagination_zone(tag)
+
+        # Pakka nishaan nahi hai to is link ko chhod do
+        if not is_rel_next and not in_zone:
+            continue
+
         text = _page_text_next(tag)
         classes = " ".join(tag.get("class", [])).lower()
         aria = str(tag.get("aria-label", "")).lower()
         combined = " ".join((text, rel_text, aria, classes))
-        if "next" in rel_text or re.search(r"\b(next|older posts|older entries|load more)\b", combined):
+
+        if is_rel_next:
+            ranked.append((12, href))
+        elif re.search(r"\b(next|older posts|older entries|load more)\b", combined):
             ranked.append((10, href))
         elif text in ("›", "»", "→"):
             ranked.append((8, href))
+
     if ranked:
         ranked.sort(key=lambda item: item[0], reverse=True)
         return ranked[0][1]
@@ -953,11 +976,36 @@ def _anchor_title(a, url):
         title = slug.replace("-", " ").replace("_", " ").title()
     return title
 
-def _extract_from_root(root, page_url, category_url, strict):
+# Menu / navigation ke links pehchanne ke liye (ye kabhi article nahi ginte)
+MENU_TOKEN_RE = re.compile(
+    r"menu|navbar|navigation|(?:^|[-_])nav(?:$|[-_])|topbar|top-bar|masthead|site-header"
+)
+
+def _in_menu(tag) -> bool:
+    try:
+        in_article = tag.find_parent("article") is not None
+        for parent in tag.parents:
+            name = (getattr(parent, "name", None) or "").lower()
+            if name in ("[document]", "html", "body"):
+                break
+            if name == "nav":
+                return True
+            if name == "header" and not in_article:
+                return True
+            for token in _node_tokens(parent):
+                if token.startswith(_SAFE_PREFIXES):
+                    continue
+                if MENU_TOKEN_RE.search(token):
+                    return True
+    except Exception:
+        return False
+    return False
+
+def _extract_from_root(root, page_url, category_url, strict, menu_urls=frozenset()):
     results, seen = [], set()
     def add(a, require_post_like=False):
         url = normalize_url(urljoin(page_url, a.get("href", "")))
-        if not url or url in seen or not is_article_url(url, category_url):
+        if not url or url in seen or url in menu_urls or not is_article_url(url, category_url):
             return
         if require_post_like and not _looks_like_post_url(url):
             return
@@ -981,6 +1029,13 @@ def _extract_from_root(root, page_url, category_url, strict):
     return results
 
 def extract_listing_articles(soup, page_url, category_url):
+    # Pure page ke menu / navigation wale links pehle jama karo; ye article nahi bante.
+    menu_urls = set()
+    for a in soup.find_all("a", href=True):
+        if _in_menu(a):
+            u = normalize_url(urljoin(page_url, a["href"]))
+            if u:
+                menu_urls.add(u)
     main = (
         soup.find("main")
         or soup.find(attrs={"role": "main"})
@@ -989,7 +1044,7 @@ def extract_listing_articles(soup, page_url, category_url):
     roots = [r for r in (main, soup.body or soup) if r is not None]
     for strict in (True, False):
         for root in roots:
-            found = _extract_from_root(root, page_url, category_url, strict)
+            found = _extract_from_root(root, page_url, category_url, strict, menu_urls)
             if found:
                 return found
     return []
