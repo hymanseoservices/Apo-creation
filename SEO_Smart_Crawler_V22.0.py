@@ -38,10 +38,10 @@ except Exception:
 # =========================================================
 # 1. PAGE & VERSION CONFIGURATION
 # =========================================================
-VERSION = "23.0"
+VERSION = "23.1"
 st.set_page_config(
     page_title=f"SEO Smart Crawler V{VERSION}",
-    page_icon="🚀",
+    page_icon="ðŸš€",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -435,12 +435,12 @@ def render_hero(version: str, plan_name: str):
     st.markdown(
         f"""
         <div class="hero-card">
-            <div class="eyebrow">SEO SMART CRAWLER • V{version}</div>
+            <div class="eyebrow">SEO SMART CRAWLER â€¢ V{version}</div>
             <div class="hero-title">Agency SEO, Backlink, Toxicity &amp; Outreach Suite</div>
             <div class="hero-sub">Backlinks dhoondo, DA/PA &amp; Spam Score audit karo, competitors ka gap check karo aur deep email extraction karo.</div>
             <div class="hero-chips">
-                <span class="hero-chip">∞ Unlimited</span><span class="hero-chip">🛡️ DA / PA &amp; Spam Audit</span>
-                <span class="hero-chip">🐢 Slow &amp; Deep Email Scan</span><span class="hero-chip">📧 Same Domain • Gmail • Other Domain</span>
+                <span class="hero-chip">âˆž Unlimited</span><span class="hero-chip">ðŸ›¡ï¸ DA / PA &amp; Spam Audit</span>
+                <span class="hero-chip">ðŸ¢ Slow &amp; Deep Email Scan</span><span class="hero-chip">ðŸ“§ Same Domain â€¢ Gmail â€¢ Other Domain</span>
             </div>
         </div>
         """,
@@ -617,12 +617,34 @@ def browser_fetch_soup(url, timeout_ms=30000):
                     html = page.content()
                     if not _looks_like_challenge(html):
                         break
-            try:
-                page.evaluate("window.scrollTo(0, document.body.scrollHeight * 0.6)")
-                page.wait_for_timeout(800)
-                html = page.content()
-            except Exception:
-                pass
+
+            # Dynamic listing support: click visible Load More controls and scroll
+            # in bounded steps. This is best-effort and leaves ordinary pages unchanged.
+            for _step in range(8):
+                try:
+                    before_count = page.locator("a[href]").count()
+                    clicked = False
+                    candidates = page.get_by_text(
+                        re.compile(r"^(load more|show more|view more|more articles|older posts)$", re.I)
+                    )
+                    for idx in range(min(candidates.count(), 4)):
+                        item = candidates.nth(idx)
+                        try:
+                            if item.is_visible(timeout=250):
+                                item.click(timeout=1200)
+                                clicked = True
+                                page.wait_for_timeout(900)
+                                break
+                        except Exception:
+                            continue
+                    page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+                    page.wait_for_timeout(900)
+                    after_count = page.locator("a[href]").count()
+                    html = page.content()
+                    if not clicked and after_count <= before_count:
+                        break
+                except Exception:
+                    break
             browser.close()
         if _looks_like_challenge(html):
             return None
@@ -834,7 +856,7 @@ def find_next_page(soup, current_url, page_number):
             ranked.append((12, href))
         elif re.search(r"\b(next|older posts|older entries|load more)\b", combined):
             ranked.append((10, href))
-        elif text in ("›", "»", "→"):
+        elif text in ("â€º", "Â»", "â†’"):
             ranked.append((8, href))
 
     if ranked:
@@ -1918,11 +1940,11 @@ def _audit_single_toxic_link_v18(entry: dict, domain_counts: Counter, target_dom
         pa = max(1, min(95, pa_base))
 
     if spam_score >= 60:
-        risk_status = "🔴 High Risk (Toxic)"
+        risk_status = "ðŸ”´ High Risk (Toxic)"
     elif spam_score >= 30:
-        risk_status = "🟡 Medium Risk (Review)"
+        risk_status = "ðŸŸ¡ Medium Risk (Review)"
     else:
-        risk_status = "🟢 Safe"
+        risk_status = "ðŸŸ¢ Safe"
 
     return {
         "URL": url,
@@ -2046,7 +2068,7 @@ def run_content_gap_v17(your_url: str, comp_urls: list, delay=DEFAULT_DELAY, use
     for topic, total_freq in comp_total.most_common(220):
         your_freq = your_counts.get(topic, 0)
         if your_freq == 0 and total_freq >= 2:
-            priority = "🔥 High Priority Gap" if comp_coverage[topic] > 1 else "⚡ Topic Opportunity"
+            priority = "ðŸ”¥ High Priority Gap" if comp_coverage[topic] > 1 else "âš¡ Topic Opportunity"
             gap_rows.append({
                 "Missing Topic / Keyword": topic,
                 "Type": "2-Word Phrase" if " " in topic else "Topic Keyword",
@@ -2148,11 +2170,11 @@ def score_keyword_difficulty_v17(keyword: str, delay=DEFAULT_DELAY):
     short_kw_penalty = max(0, (4 - max(1, len(kw_tokens))) * 7)
     kd_score = min(100, (exact_title_matches * 5) + (high_auth_hits * 11) + (root_home_count * 6) + short_kw_penalty)
     if kd_score >= 70:
-        verdict = "🔴 Very Hard (High Authority & Links Needed)"
+        verdict = "ðŸ”´ Very Hard (High Authority & Links Needed)"
     elif kd_score >= 40:
-        verdict = "🟡 Medium (Strong Content + Targeted Backlinks)"
+        verdict = "ðŸŸ¡ Medium (Strong Content + Targeted Backlinks)"
     else:
-        verdict = "🟢 Easy (Low Competition / Quick Win)"
+        verdict = "ðŸŸ¢ Easy (Low Competition / Quick Win)"
     return {
         "keyword": clean_kw,
         "kd_score": kd_score,
@@ -2213,7 +2235,7 @@ def render_export_buttons(
     key_prefix: str = "exp",
     section_label: str = "Export / Copy Results",
     box_class: str = "",
-    btn_labels: tuple = ("⬇️ Download Excel (.xlsx)", "⬇️ Download Notepad (.txt)", "⬇️ Download CSV (.csv)"),
+    btn_labels: tuple = ("â¬‡ï¸ Download Excel (.xlsx)", "â¬‡ï¸ Download Notepad (.txt)", "â¬‡ï¸ Download CSV (.csv)"),
     show_copy_box: bool = True,
 ):
     if df is None:
@@ -2240,7 +2262,7 @@ def render_export_buttons(
         use_container_width=True, key=f"{key_prefix}_csv_{filename}",
     )
     if show_copy_box:
-        with st.expander("📋 Quick Copy Results (CSV Preview)", expanded=False):
+        with st.expander("ðŸ“‹ Quick Copy Results (CSV Preview)", expanded=False):
             st.code(df.head(200).to_csv(index=False), language=None)
             if len(df) > 200:
                 st.caption(f"Preview: first 200 of {len(df)} rows. Download the file for the full data.")
@@ -2268,7 +2290,7 @@ def send_report_email(recipient, subject, body, attachment_bytes, attachment_fil
 
 def email_report_panel(df: pd.DataFrame, key_prefix: str, default_filename="seo_crawler_report.xlsx"):
     cfg = st.session_state.get("smtp_cfg") or load_smtp_config()
-    with st.expander("✉️ Email this report to Customer", expanded=False):
+    with st.expander("âœ‰ï¸ Email this report to Customer", expanded=False):
         recipient = st.text_input(
             "Customer / Recipient Email",
             placeholder="client@example.com",
@@ -2276,15 +2298,15 @@ def email_report_panel(df: pd.DataFrame, key_prefix: str, default_filename="seo_
         )
         subject = st.text_input(
             "Email Subject",
-            value=f"SEO Smart Crawler Report — {datetime.now().strftime('%Y-%m-%d')}",
+            value=f"SEO Smart Crawler Report â€” {datetime.now().strftime('%Y-%m-%d')}",
             key=f"{key_prefix}_subject",
         )
         has_saved_smtp = bool(cfg.get("smtp_user") and cfg.get("smtp_password"))
         if has_saved_smtp:
-            st.caption(f"✅ Sender configured: **{cfg.get('smtp_user')}** (Change anytime in ⚙️ Settings)")
+            st.caption(f"âœ… Sender configured: **{cfg.get('smtp_user')}** (Change anytime in âš™ï¸ Settings)")
             override = st.checkbox("Override sender SMTP settings for this email", value=False, key=f"{key_prefix}_override")
         else:
-            st.warning("⚠️ Sender email not saved yet. Enter once below (or save permanently in ⚙️ Settings):")
+            st.warning("âš ï¸ Sender email not saved yet. Enter once below (or save permanently in âš™ï¸ Settings):")
             override = True
 
         if override:
@@ -2299,7 +2321,7 @@ def email_report_panel(df: pd.DataFrame, key_prefix: str, default_filename="seo_
             smtp_user = cfg.get("smtp_user", "")
             smtp_password = cfg.get("smtp_password", "")
 
-        if st.button("📨 Send Report Now", key=f"{key_prefix}_send", type="primary"):
+        if st.button("ðŸ“¨ Send Report Now", key=f"{key_prefix}_send", type="primary"):
             if not recipient.strip():
                 st.error("Please enter the customer's email address.")
             elif not EMAIL_FORMAT_REGEX.fullmatch(recipient.strip()):
@@ -2319,7 +2341,7 @@ def email_report_panel(df: pd.DataFrame, key_prefix: str, default_filename="seo_
                         smtp_user.strip(),
                         smtp_password,
                     )
-                    st.success(f"✅ Report successfully sent to {recipient.strip()}!")
+                    st.success(f"âœ… Report successfully sent to {recipient.strip()}!")
                 except Exception as exc:
                     st.error(f"Email sending failed: {str(exc)[:300]}")
 
@@ -2716,7 +2738,7 @@ def v21_scan_site(website, delay=1.0, use_browser=False, max_pages=25, use_conta
 
 
 # =========================================================
-# 14A. EMAIL ENGINE V22 — isolated sessions, smart discovery, parallel pages
+# 14A. EMAIL ENGINE V22 â€” isolated sessions, smart discovery, parallel pages
 # =========================================================
 VERSION = "22.0"
 V22_TIMEOUT = (8, 22)
@@ -2998,7 +3020,7 @@ def v22_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
             completed += 1
             if soup is None:
                 scan["page_log"].append(f"{kind} | {url} | - | FAILED ({page_error})")
-                scan["errors"].append(f"{kind}: {url} — {page_error}")
+                scan["errors"].append(f"{kind}: {url} â€” {page_error}")
             else:
                 final_page_url = final_page_url or url
                 final_key = normalize_url(final_page_url) or final_page_url
@@ -3059,17 +3081,17 @@ def v21_build_record(website, scan, extra=None):
     if is_vendor:
         quality = "Vendor Site"
     elif same_cats & {"Info", "Admin", "Sales", "Names", "Marketing"}:
-        quality = "A • Same Domain Priority"
+        quality = "A â€¢ Same Domain Priority"
     elif "Other" in same_cats:
-        quality = "B • Same Domain Outreach Role"
+        quality = "B â€¢ Same Domain Outreach Role"
     elif "Support" in same_cats:
-        quality = "C • Same Domain Support"
+        quality = "C â€¢ Same Domain Support"
     elif free_all:
-        quality = "D • Gmail / Free Mail"
+        quality = "D â€¢ Gmail / Free Mail"
     elif other_all:
-        quality = "E • Other Domain"
+        quality = "E â€¢ Other Domain"
     else:
-        quality = "—"
+        quality = "â€”"
 
     if not is_live:
         status_label = "Dead Site"
@@ -3193,7 +3215,7 @@ def detect_vendor_site(soup, raw_html: str = "") -> tuple[bool, str]:
     return is_vendor, "; ".join(signals[:4])
 
 # =========================================================
-# 15. FAST (TOXIC AUDIT) HELPERS — ye purane tools use karte hain
+# 15. FAST (TOXIC AUDIT) HELPERS â€” ye purane tools use karte hain
 # =========================================================
 FAST_TIMEOUT = (4, 7)
 FAST_MAX_BYTES = 1_500_000
@@ -3253,7 +3275,7 @@ def fast_fetch_soup(url, use_browser=False):
 # 16. SESSION STATE & SCAN HISTORY
 # =========================================================
 STATE_DEFAULTS = {
-    "active_page": "🔗 Backlink Finder",
+    "active_page": "ðŸ”— Backlink Finder",
     "theme_mode": "Dark",
     "plan_tier": "Unlimited",
     "smtp_cfg": load_smtp_config(),
@@ -3356,27 +3378,28 @@ with st.sidebar:
     st.markdown(
         f"""
         <div class="brand-box">
-            <span style="font-size:21px;">🚀</span>
+            <span style="font-size:21px;">ðŸš€</span>
             <span class="brand-title">SEO Smart Crawler <span class="ver-badge">V{VERSION}</span></span>
         </div>
-        <div class="plan-pill">∞ Unlimited • Pro Suite</div>
+        <div class="plan-pill">âˆž Unlimited â€¢ Pro Suite</div>
         """,
         unsafe_allow_html=True,
     )
     nav_items = [
-        ("🔗 Backlink Finder", "🔗  Backlink Finder"),
-        ("🌐 Unique Domain Finder", "🌐  Unique Domain Finder"),
-        ("🔑 Keyword Research", "🔑  Keyword Research"),
-        ("⚔️ Competitor Analysis", "⚔️  Competitor Analysis"),
-        ("🛡️ Toxic Backlink Audit", "🛡️  Toxic Backlink Audit"),
-        ("🧠 Content Gap Analysis", "🧠  Content Gap Analysis"),
-        ("📈 SERP History Tracker", "📈  SERP History Tracker"),
-        ("🎯 Keyword Difficulty", "🎯  Keyword Difficulty"),
-        ("📧 Email Extraction", "📧  Email Extraction"),
-        ("🧰 Email Filters", "🧰  Email Filters"),
-        ("📊 Reports Center", "📊  Reports Center"),
-        ("🕒 Scan History", "🕒  Scan History"),
-        ("⚙️ Settings", "⚙️  Settings"),
+        ("ðŸ”— Backlink Finder", "ðŸ”—  Backlink Finder"),
+        ("ðŸŒ Unique Domain Finder", "ðŸŒ  Unique Domain Finder"),
+        ("ðŸ§¹ Domain Filtering", "ðŸ§¹  Domain Filtering"),
+        ("ðŸ”‘ Keyword Research", "ðŸ”‘  Keyword Research"),
+        ("âš”ï¸ Competitor Analysis", "âš”ï¸  Competitor Analysis"),
+        ("ðŸ›¡ï¸ Toxic Backlink Audit", "ðŸ›¡ï¸  Toxic Backlink Audit"),
+        ("ðŸ§  Content Gap Analysis", "ðŸ§   Content Gap Analysis"),
+        ("ðŸ“ˆ SERP History Tracker", "ðŸ“ˆ  SERP History Tracker"),
+        ("ðŸŽ¯ Keyword Difficulty", "ðŸŽ¯  Keyword Difficulty"),
+        ("ðŸ“§ Email Extraction", "ðŸ“§  Email Extraction"),
+        ("ðŸ§° Email Filters", "ðŸ§°  Email Filters"),
+        ("ðŸ“Š Reports Center", "ðŸ“Š  Reports Center"),
+        ("ðŸ•’ Scan History", "ðŸ•’  Scan History"),
+        ("âš™ï¸ Settings", "âš™ï¸  Settings"),
     ]
     for page_key, btn_label in nav_items:
         is_active = st.session_state.active_page == page_key
@@ -3393,7 +3416,7 @@ with st.sidebar:
         theme_choice = st.radio("Theme", ["Dark", "Light"], index=0 if st.session_state.theme_mode == "Dark" else 1)
         st.session_state.theme_mode = theme_choice
     with ap_col2:
-        st.markdown('<div class="plan-pill">∞ Unlimited Scans</div>', unsafe_allow_html=True)
+        st.markdown('<div class="plan-pill">âˆž Unlimited Scans</div>', unsafe_allow_html=True)
     st.session_state.plan_tier = "Unlimited"
     st.divider()
     st.markdown('<div class="sidebar-section-label">Crawler Settings</div>', unsafe_allow_html=True)
@@ -3626,12 +3649,12 @@ def render_integrated_email_filter():
     .stButton>button,.stDownloadButton>button{border-radius:10px;border:1px solid #a78bfa}
     </style>
     """,unsafe_allow_html=True)
-    st.title("📊 Email Filter Spreadsheet")
-    st.caption("Website list • Website type • Priority and manually selectable emails")
+    st.title("ðŸ“Š Email Filter Spreadsheet")
+    st.caption("Website list â€¢ Website type â€¢ Priority and manually selectable emails")
 
     # ---------------- Sidebar settings ----------------
     with st.sidebar:
-        st.header("⚙️ Analysis Settings")
+        st.header("âš™ï¸ Analysis Settings")
         analyze_on_upload = st.toggle("Analyze website categories on upload",value=True,help="Fetches public website pages; internet is required.")
         force_refresh = st.checkbox("Force refresh website analysis",value=False)
         workers = st.slider("Parallel website checks",1,12,5)
@@ -3642,7 +3665,7 @@ def render_integrated_email_filter():
     uploaded = st.file_uploader("Upload your crawler CSV report",type=["csv"],help="All original rows and columns are retained.")
     if uploaded is None:
         st.info("Upload your CSV report to begin.")
-        with st.expander("🕘 Previous upload history"):
+        with st.expander("ðŸ•˜ Previous upload history"):
             with sqlite3.connect(DB_PATH) as c:
                 hist = pd.read_sql_query("SELECT file_name AS File,uploaded_at AS Uploaded,websites AS Websites,selected_count AS Selected FROM uploads ORDER BY id DESC LIMIT 100",c)
             if not hist.empty:
@@ -3662,7 +3685,30 @@ def render_integrated_email_filter():
     if "row_selected_emails" not in st.session_state: st.session_state.row_selected_emails = {}
     if "processed_clicks" not in st.session_state: st.session_state.processed_clicks = set()
     if st.session_state.get("active_hash") != file_hash:
-        st.session_state.row_selected_emails = {}
+        # Restore latest selection action per website/email for this CSV. This makes
+        # selection state survive reruns and reopening the same uploaded report.
+        restored = {}
+        try:
+            with sqlite3.connect(DB_PATH) as _restore_conn:
+                _events = _restore_conn.execute(
+                    "SELECT website,email,action FROM selection_events "
+                    "WHERE file_hash=? ORDER BY id ASC", (file_hash,)
+                ).fetchall()
+            latest = {}
+            for _website, _email, _action in _events:
+                latest[(str(_website), str(_email).lower())] = (str(_action), str(_email))
+            for _idx, _row in raw.iterrows():
+                _website = s(_row.get("Website", ""))
+                _rid = int(_idx) + 1
+                _chosen = [
+                    original_email for (site, _email_key), (action, original_email) in latest.items()
+                    if site == _website and action == "Selected"
+                ]
+                if _chosen:
+                    restored[_rid] = list(dict.fromkeys(_chosen))
+        except Exception:
+            restored = {}
+        st.session_state.row_selected_emails = restored
         st.session_state.processed_clicks = set()
         st.session_state.active_hash = file_hash
 
@@ -3670,7 +3716,7 @@ def render_integrated_email_filter():
     analysis_flag = "analysis_done_"+file_hash
     if analyze_on_upload and not st.session_state.get(analysis_flag,False):
         sites = list(dict.fromkeys(s(x) for x in raw["Website"] if s(x)))
-        st.subheader("🌐 Website category analysis")
+        st.subheader("ðŸŒ Website category analysis")
         bar = st.progress(0.0,text="Preparing website checks...")
         site_results = {}; done = 0
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -3722,7 +3768,7 @@ def render_integrated_email_filter():
     view["_click_payload"] = ""
 
     # ---------------- Filters and quick sorting ----------------
-    with st.expander("🔎 Filters & quick actions", expanded=True):
+    with st.expander("ðŸ”Ž Filters & quick actions", expanded=True):
         f1, f2, f3 = st.columns([2, 2, 1])
         categories = ["All"] + sorted(
             x for x in view["Website Type"].dropna().astype(str).unique() if x
@@ -3884,7 +3930,7 @@ def render_integrated_email_filter():
 
     # ---------------- Exactly two email export categories ----------------
     st.divider()
-    st.subheader("📥 Export Center")
+    st.subheader("ðŸ“¥ Export Center")
     left,right=st.columns(2)
     selected_rows=[]
     for rid,items in st.session_state.row_selected_emails.items():
@@ -3896,26 +3942,26 @@ def render_integrated_email_filter():
     priority_df=view[["Website"] + [f"High Priority {n}" for n in range(1,4)]].copy()
     priority_flat=list(dict.fromkeys(s(view.iloc[i][col]) for i in range(len(view)) for col in [f"High Priority {n}" for n in range(1,4)] if s(view.iloc[i][col]) and valid_email(view.iloc[i][col])))
     with left:
-        st.markdown("### ✅ Selected Emails Export")
+        st.markdown("### âœ… Selected Emails Export")
         st.caption("Only manually selected emails.")
-        st.download_button("⬇️ Selected Emails TXT","\n".join(selected_flat),"selected_emails.txt","text/plain",use_container_width=True,disabled=not selected_flat)
+        st.download_button("â¬‡ï¸ Selected Emails TXT","\n".join(selected_flat),"selected_emails.txt","text/plain",use_container_width=True,disabled=not selected_flat)
         b1=io.BytesIO()
         with pd.ExcelWriter(b1,engine="openpyxl") as writer: selected_df.to_excel(writer,index=False,sheet_name="Selected Emails")
-        st.download_button("⬇️ Selected Emails Excel",b1.getvalue(),"selected_emails.xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",use_container_width=True,disabled=selected_df.empty)
+        st.download_button("â¬‡ï¸ Selected Emails Excel",b1.getvalue(),"selected_emails.xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",use_container_width=True,disabled=selected_df.empty)
     with right:
-        st.markdown("### ⭐ All Priority Emails Export")
+        st.markdown("### â­ All Priority Emails Export")
         st.caption("Automatic priority emails from all websites.")
-        st.download_button("⬇️ All Priority Emails TXT","\n".join(priority_flat),"all_priority_emails.txt","text/plain",use_container_width=True,disabled=not priority_flat)
+        st.download_button("â¬‡ï¸ All Priority Emails TXT","\n".join(priority_flat),"all_priority_emails.txt","text/plain",use_container_width=True,disabled=not priority_flat)
         b2=io.BytesIO()
         with pd.ExcelWriter(b2,engine="openpyxl") as writer:
             priority_df.to_excel(writer,index=False,sheet_name="Priority Emails")
             ws=writer.sheets["Priority Emails"]; ws.freeze_panes="B2"; ws.auto_filter.ref=ws.dimensions
             for cells in ws.columns:
                 ws.column_dimensions[cells[0].column_letter].width=min(max(max(len(str(c.value or "")) for c in cells)+3,18),48)
-        st.download_button("⬇️ All Priority Emails Excel",b2.getvalue(),"all_priority_emails.xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",use_container_width=True,disabled=priority_df.empty)
+        st.download_button("â¬‡ï¸ All Priority Emails Excel",b2.getvalue(),"all_priority_emails.xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",use_container_width=True,disabled=priority_df.empty)
 
     # ---------------- History ----------------
-    with st.expander("🕘 Upload and selection history"):
+    with st.expander("ðŸ•˜ Upload and selection history"):
         with sqlite3.connect(DB_PATH) as conn:
             hist=pd.read_sql_query("SELECT file_name AS File,uploaded_at AS Uploaded,websites AS Websites,selected_count AS Selected FROM uploads ORDER BY id DESC LIMIT 100",conn)
             events=pd.read_sql_query("SELECT website AS Website,email AS Email,action AS Action,event_time AS Time FROM selection_events WHERE file_hash=? ORDER BY id DESC LIMIT 150",conn,params=(file_hash,))
@@ -3925,7 +3971,7 @@ def render_integrated_email_filter():
             st.markdown("**Recent manual selection activity for this CSV**")
             st.dataframe(events,use_container_width=True,hide_index=True)
 
-    with st.expander("ℹ️ About checks and limitations"):
+    with st.expander("â„¹ï¸ About checks and limitations"):
         st.markdown("""
         - Website category and publishing status are estimates from publicly accessible homepage text, titles, descriptions, headings, and selected same-site links.
         - Sites that block automated requests, need JavaScript, or are temporarily unavailable may show Unknown.
@@ -3938,14 +3984,72 @@ def render_integrated_email_filter():
 page = st.session_state.active_page
 
 # =========================================================
+# DOMAIN FILTERING HELPERS (additive feature)
+# =========================================================
+DEFAULT_EXCLUDED_DOMAIN_SUFFIXES = {
+    "play.google.com", "apps.apple.com", "itunes.apple.com",
+    "wikipedia.org", "wikimedia.org",
+    "facebook.com", "instagram.com", "linkedin.com", "youtube.com",
+    "tiktok.com", "x.com", "twitter.com", "reddit.com", "pinterest.com",
+}
+DEFAULT_EXCLUDED_HOST_HINTS = {
+    "news.google.com", "news.yahoo.com", "news.microsoft.com",
+}
+
+def _domain_from_input(value):
+    """Return normalized hostname/root-like domain from a URL or bare domain."""
+    value = str(value or "").strip()
+    if not value:
+        return ""
+    if not re.match(r"^https?://", value, re.I):
+        value = "https://" + value
+    try:
+        host = (urlparse(value).hostname or "").lower().strip(".")
+        if host.startswith("www."):
+            host = host[4:]
+        return host if "." in host and " " not in host else ""
+    except Exception:
+        return ""
+
+def _domain_is_excluded(domain, excluded_suffixes):
+    domain = _domain_from_input(domain)
+    if not domain:
+        return True
+    for suffix in excluded_suffixes:
+        suffix = _domain_from_input(suffix)
+        if suffix and (domain == suffix or domain.endswith("." + suffix)):
+            return True
+    return False
+
+def split_domain_dataframe(df, domain_column, excluded_suffixes, allowlist=None, blocklist=None):
+    """Split rows without discarding the original data; explicit allowlist wins."""
+    allow = {_domain_from_input(x) for x in (allowlist or [])}
+    block = {_domain_from_input(x) for x in (blocklist or [])}
+    allow.discard("")
+    block.discard("")
+    useful_rows, filtered_rows = [], []
+    for _, row in df.iterrows():
+        domain = _domain_from_input(row.get(domain_column, ""))
+        if not domain:
+            filtered_rows.append(row)
+            continue
+        if any(domain == a or domain.endswith("." + a) for a in allow):
+            useful_rows.append(row)
+        elif any(domain == b or domain.endswith("." + b) for b in block) or _domain_is_excluded(domain, excluded_suffixes):
+            filtered_rows.append(row)
+        else:
+            useful_rows.append(row)
+    return pd.DataFrame(useful_rows, columns=df.columns), pd.DataFrame(filtered_rows, columns=df.columns)
+
+# =========================================================
 # 18. PAGE 1: BACKLINK FINDER
 # =========================================================
-if page == "🔗 Backlink Finder":
+if page == "ðŸ”— Backlink Finder":
     st.markdown(
         """
         <div class="page-header-wrap">
-            <h2 class="page-main-title">🔗 Backlink Discovery &amp; Extraction</h2>
-            <p class="page-sub-desc">Category URL do → tool total pages batayega → pages select karo → sirf asal articles se external backlinks extract karo.</p>
+            <h2 class="page-main-title">ðŸ”— Backlink Discovery &amp; Extraction</h2>
+            <p class="page-sub-desc">Category URL do â†’ tool total pages batayega â†’ pages select karo â†’ sirf asal articles se external backlinks extract karo.</p>
         </div>
         """,
         unsafe_allow_html=True,
@@ -3957,7 +4061,15 @@ if page == "🔗 Backlink Finder":
             placeholder="https://example.com/category/technology/",
             key="bf_category_url",
         )
-        if st.button("🔎 Detect Total Pages", type="primary", use_container_width=True, key="bf_detect_btn"):
+        discovery_mode = st.radio(
+            "Article discovery mode",
+            ["Auto-detect", "Numbered pages / Next links", "Load More / Infinite scroll"],
+            horizontal=True, key="bf_discovery_mode",
+            help="Auto-detect keeps the existing pagination detector. Dynamic mode uses the JavaScript fallback when enabled."
+        )
+        if discovery_mode == "Load More / Infinite scroll" and not use_browser:
+            st.warning("Dynamic listings ke liye sidebar mein JavaScript fallback (Playwright) enable karein.")
+        if st.button("ðŸ”Ž Detect Total Pages", type="primary", use_container_width=True, key="bf_detect_btn"):
             normalized = ensure_url(target_url)
             if not normalized:
                 st.error("Please enter a valid category URL.")
@@ -4002,7 +4114,7 @@ if page == "🔗 Backlink Finder":
             with c2:
                 p_to = st.number_input("To Page #", min_value=1, max_value=max_scan, value=min(3, max_scan), key=f"bf_to_{sig}")
             st.write(f"**Selected: Page {int(p_from)} to {int(p_to)} ({max(0, int(p_to) - int(p_from) + 1)} pages)**")
-            if st.button("📥 Fetch Articles from These Pages", type="primary", use_container_width=True, key="bf_fetch_btn"):
+            if st.button("ðŸ“¥ Fetch Articles from These Pages", type="primary", use_container_width=True, key="bf_fetch_btn"):
                 if p_to < p_from:
                     st.error("'To Page' 'From Page' se chota nahi ho sakta.")
                 else:
@@ -4011,9 +4123,20 @@ if page == "🔗 Backlink Finder":
                     def _cb(pct, msg):
                         prog.progress(max(1, min(100, pct)), text=msg)
                         status.write(msg)
-                    rows, fetch_errors, scanned = collect_articles(
-                        info, int(p_from), int(p_to), plan_limits["max_articles"], delay, use_browser, _cb
-                    )
+                    if st.session_state.get("bf_discovery_mode") == "Load More / Infinite scroll":
+                        dynamic_info = dict(info)
+                        dynamic_info["total"] = 1
+                        dynamic_info["pattern"] = None
+                        dynamic_info["chain"] = None
+                        rows, fetch_errors, scanned = collect_articles(
+                            dynamic_info, 1, 1, plan_limits["max_articles"], delay, use_browser, _cb
+                        )
+                        if not use_browser:
+                            fetch_errors.append("Dynamic mode was selected, but Playwright fallback is disabled; results may contain only initially rendered articles.")
+                    else:
+                        rows, fetch_errors, scanned = collect_articles(
+                            info, int(p_from), int(p_to), plan_limits["max_articles"], delay, use_browser, _cb
+                        )
                     prog.empty()
                     status.update(label=f"Done: {len(rows)} articles from {scanned} page(s)", state="complete", expanded=False)
                     df = pd.DataFrame(rows, columns=["Page", "Title", "Article URL"])
@@ -4024,7 +4147,7 @@ if page == "🔗 Backlink Finder":
                     if df.empty:
                         st.warning("Koi article nahi mila. Check karein ke ye category page public hai, ya 'JavaScript fallback' on karein.")
             for msg in st.session_state.bf_fetch_errors:
-                st.caption(f"⚠️ {msg}")
+                st.caption(f"âš ï¸ {msg}")
 
     articles_df = st.session_state.bf_articles_df
     if articles_df is not None and not articles_df.empty:
@@ -4032,11 +4155,11 @@ if page == "🔗 Backlink Finder":
             st.markdown("### 3. Articles Select Karein")
             st.info(f"**{len(articles_df)} articles** mile (sirf asal article cards).")
             b1, b2, _ = st.columns([1, 1, 2])
-            if b1.button("✅ Select All", key="bf_select_all", use_container_width=True):
+            if b1.button("âœ… Select All", key="bf_select_all", use_container_width=True):
                 st.session_state.bf_articles_df["Select"] = True
                 st.session_state.bf_editor_ver += 1
                 st.rerun()
-            if b2.button("⬜ Deselect All", key="bf_deselect_all", use_container_width=True):
+            if b2.button("â¬œ Deselect All", key="bf_deselect_all", use_container_width=True):
                 st.session_state.bf_articles_df["Select"] = False
                 st.session_state.bf_editor_ver += 1
                 st.rerun()
@@ -4061,7 +4184,7 @@ if page == "🔗 Backlink Finder":
                 "Parallel workers",
                 1, 12, 1 if use_browser else 6, disabled=use_browser, key="bf_workers",
             )
-            if st.button("🔥 Extract Backlinks from Selected Articles", type="primary", use_container_width=True, key="bf_extract_btn"):
+            if st.button("ðŸ”¥ Extract Backlinks from Selected Articles", type="primary", use_container_width=True, key="bf_extract_btn"):
                 if not selected_urls:
                     st.error("Please select at least one article.")
                 else:
@@ -4106,7 +4229,7 @@ if page == "🔗 Backlink Finder":
             st.info("No external backlinks were found in the article bodies.")
         else:
             with st.container(border=True):
-                st.markdown("### 📦 Extracted Backlink URLs")
+                st.markdown("### ðŸ“¦ Extracted Backlink URLs")
                 f1, f2, f3 = st.columns([1.2, 1.2, 1.6])
                 with f1:
                     filter_type = st.multiselect("Filter backlink type", ["DoFollow", "NoFollow"],
@@ -4140,29 +4263,29 @@ if page == "🔗 Backlink Finder":
                     "extracted_backlink_urls",
                     "Extracted Backlinks",
                     key_prefix="bl_extracted_only",
-                    section_label="📦 Export Extracted Backlink URLs (Raw Crawl Data)",
+                    section_label="ðŸ“¦ Export Extracted Backlink URLs (Raw Crawl Data)",
                     box_class="export-box-extracted",
                     btn_labels=(
-                        "📊 Export Extracted Excel (.xlsx)",
-                        "📝 Export Extracted Notepad (.txt)",
-                        "📄 Export Extracted CSV (.csv)",
+                        "ðŸ“Š Export Extracted Excel (.xlsx)",
+                        "ðŸ“ Export Extracted Notepad (.txt)",
+                        "ðŸ“„ Export Extracted CSV (.csv)",
                     ),
                 )
                 email_report_panel(filtered_df, "backlink_report", default_filename="extracted_backlinks.xlsx")
 
                 nav_c1, nav_c2 = st.columns(2)
-                if nav_c1.button("➡️ Send Extracted URLs to Unique Domain Finder", use_container_width=True):
-                    st.session_state.active_page = "🌐 Unique Domain Finder"
+                if nav_c1.button("âž¡ï¸ Send Extracted URLs to Unique Domain Finder", use_container_width=True):
+                    st.session_state.active_page = "ðŸŒ Unique Domain Finder"
                     st.rerun()
-                if nav_c2.button("🛡️ Audit These Backlinks in Toxic & DA/PA Checker", use_container_width=True):
-                    st.session_state.active_page = "🛡️ Toxic Backlink Audit"
+                if nav_c2.button("ðŸ›¡ï¸ Audit These Backlinks in Toxic & DA/PA Checker", use_container_width=True):
+                    st.session_state.active_page = "ðŸ›¡ï¸ Toxic Backlink Audit"
                     st.rerun()
 
             with st.container(border=True):
-                st.markdown("### 🛡️ Live Backlink Verification (Live / Broken / Redirect)")
+                st.markdown("### ðŸ›¡ï¸ Live Backlink Verification (Live / Broken / Redirect)")
                 st.caption("Unique backlink URLs ki HTTP availability verify karein.")
                 verify_workers = st.slider("Verification workers", 1, 16, VERIFY_WORKERS_DEFAULT, key="v9_verify_workers")
-                if st.button("🛡️ Verify Live Backlinks", type="primary", use_container_width=True, key="v9_verify_btn"):
+                if st.button("ðŸ›¡ï¸ Verify Live Backlinks", type="primary", use_container_width=True, key="v9_verify_btn"):
                     verify_source = backlink_df[base_cols].copy()
                     if verify_source.empty:
                         st.warning("Verify karne ke liye backlinks available nahi hain.")
@@ -4191,12 +4314,12 @@ if page == "🔗 Backlink Finder":
                         "live_verification_results",
                         "Live Verification Report",
                         key_prefix="v9_verified_only",
-                        section_label="🛡️ Export Live Verification Status Report (Live / Broken / Redirect)",
+                        section_label="ðŸ›¡ï¸ Export Live Verification Status Report (Live / Broken / Redirect)",
                         box_class="export-box-verified",
                         btn_labels=(
-                            "🛡️ Verification Excel (.xlsx)",
-                            "📋 Verification Notepad (.txt)",
-                            "✅ Verification CSV (.csv)",
+                            "ðŸ›¡ï¸ Verification Excel (.xlsx)",
+                            "ðŸ“‹ Verification Notepad (.txt)",
+                            "âœ… Verification CSV (.csv)",
                         ),
                     )
                     email_report_panel(verified_view, "verified_backlink_report", default_filename="live_verification_report.xlsx")
@@ -4208,18 +4331,109 @@ if page == "🔗 Backlink Finder":
 # =========================================================
 # 19. PAGE 2: UNIQUE BACKLINK DOMAIN FINDER
 # =========================================================
-elif page == "🌐 Unique Domain Finder":
+elif page == "ðŸ§¹ Domain Filtering":
     st.markdown(
         """
         <div class="page-header-wrap">
-            <h2 class="page-main-title">🌐 Unique Backlink Domain Finder</h2>
+            <h2 class="page-main-title">ðŸ§¹ Domain Filtering &amp; Export</h2>
+            <p class="page-sub-desc">Useful domains aur excluded domains ko alag karein; original rows preserve rehti hain.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.info("Default exclusions ko review karein. High traffic ya zyada articles wali website ko sirf size ki wajah se automatically remove nahi kiya jata.")
+    with st.container(border=True):
+        st.markdown("### 1. Domain list upload karein")
+        domain_file = st.file_uploader(
+            "CSV / Excel file", type=["csv", "xlsx", "xls"],
+            key="domain_filter_upload",
+            help="CSV ya Excel mein domain/URL column hona chahiye. Baqi columns bhi output mein preserve honge."
+        )
+        if domain_file is not None:
+            try:
+                if domain_file.name.lower().endswith(".csv"):
+                    domain_df = pd.read_csv(domain_file, dtype=str, keep_default_na=False)
+                else:
+                    domain_df = pd.read_excel(domain_file, dtype=str).fillna("")
+                if domain_df.empty or len(domain_df.columns) == 0:
+                    st.error("File mein usable data nahi mila.")
+                else:
+                    preferred = [c for c in domain_df.columns if str(c).strip().lower() in {
+                        "domain", "root domain", "website", "url", "site", "website url", "backlink url"
+                    }]
+                    domain_col = st.selectbox(
+                        "Domain / URL column select karein",
+                        options=list(domain_df.columns),
+                        index=list(domain_df.columns).index(preferred[0]) if preferred else 0,
+                        key="domain_filter_col"
+                    )
+                    defaults = "\n".join(sorted(DEFAULT_EXCLUDED_DOMAIN_SUFFIXES | DEFAULT_EXCLUDED_HOST_HINTS))
+                    excluded_text = st.text_area(
+                        "Default excluded domains (one per line; editable)",
+                        value=st.session_state.get("domain_filter_excluded_text", defaults),
+                        height=150, key="domain_filter_excluded_text"
+                    )
+                    c1, c2 = st.columns(2)
+                    with c1:
+                        allow_text = st.text_area(
+                            "Allowlist â€” always keep (one domain per line)",
+                            value=st.session_state.get("domain_filter_allow_text", ""),
+                            height=110, key="domain_filter_allow_text"
+                        )
+                    with c2:
+                        block_text = st.text_area(
+                            "Blocklist â€” always filter (one domain per line)",
+                            value=st.session_state.get("domain_filter_block_text", ""),
+                            height=110, key="domain_filter_block_text"
+                        )
+                    excluded = [x.strip() for x in excluded_text.splitlines() if x.strip()]
+                    allowlist = [x.strip() for x in allow_text.splitlines() if x.strip()]
+                    blocklist = [x.strip() for x in block_text.splitlines() if x.strip()]
+                    useful_df, filtered_domain_df = split_domain_dataframe(
+                        domain_df, domain_col, excluded, allowlist, blocklist
+                    )
+                    m1, m2, m3 = st.columns(3)
+                    m1.metric("Input rows", f"{len(domain_df):,}")
+                    m2.metric("Useful rows", f"{len(useful_df):,}")
+                    m3.metric("Filtered rows", f"{len(filtered_domain_df):,}")
+                    tab1, tab2 = st.tabs(["âœ… Useful Domains", "ðŸš« Filtered Domains"])
+                    with tab1:
+                        st.dataframe(useful_df, use_container_width=True, hide_index=True)
+                        st.download_button(
+                            "â¬‡ï¸ Download Useful Domains CSV",
+                            useful_df.to_csv(index=False).encode("utf-8-sig"),
+                            "useful_domains.csv", "text/csv",
+                            use_container_width=True, disabled=useful_df.empty,
+                            key="download_useful_domains"
+                        )
+                    with tab2:
+                        st.dataframe(filtered_domain_df, use_container_width=True, hide_index=True)
+                        st.download_button(
+                            "â¬‡ï¸ Download Filtered Domains CSV",
+                            filtered_domain_df.to_csv(index=False).encode("utf-8-sig"),
+                            "filtered_domains.csv", "text/csv",
+                            use_container_width=True, disabled=filtered_domain_df.empty,
+                            key="download_filtered_domains"
+                        )
+                    st.caption("Subdomain matching is supported (e.g. a.play.google.com matches play.google.com). Allowlist takes precedence over default and custom block rules.")
+            except Exception as exc:
+                st.error(f"File process nahi ho saki: {exc}")
+        else:
+            st.markdown("CSV/Excel upload karte hi separate useful aur filtered downloads yahan milenge.")
+            st.code("Domain,Website\nexample.com,https://example.com\nplay.google.com,https://play.google.com/store", language="csv")
+
+elif page == "ðŸŒ Unique Domain Finder":
+    st.markdown(
+        """
+        <div class="page-header-wrap">
+            <h2 class="page-main-title">ðŸŒ Unique Backlink Domain Finder</h2>
             <p class="page-sub-desc">Multiple URLs ko root domain ke hisab se group karein aur unique domains ya duplicate URLs export karein.</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
     with st.container(border=True):
-        in_tab1, in_tab2, in_tab3 = st.tabs(["✍️ Paste URLs", "📂 Upload CSV / TXT", "🔗 Import from Backlink Finder"])
+        in_tab1, in_tab2, in_tab3 = st.tabs(["âœï¸ Paste URLs", "ðŸ“‚ Upload CSV / TXT", "ðŸ”— Import from Backlink Finder"])
         candidate_url_items = []
         input_source_label = "Manual Input"
         with in_tab1:
@@ -4248,7 +4462,7 @@ elif page == "🌐 Unique Domain Finder":
                     input_source_label = f"Session Backlinks ({len(bl_df)})"
             else:
                 st.caption("No backlinks extracted yet in Backlink Finder.")
-        run_domain_grouping = st.button("🧭 Analyze & Group Unique Domains", type="primary", use_container_width=True)
+        run_domain_grouping = st.button("ðŸ§­ Analyze & Group Unique Domains", type="primary", use_container_width=True)
 
     if run_domain_grouping:
         if not candidate_url_items:
@@ -4302,23 +4516,23 @@ elif page == "🌐 Unique Domain Finder":
 # =========================================================
 # 19B. PAGE: KEYWORD RESEARCH
 # =========================================================
-elif page == "🔑 Keyword Research":
+elif page == "ðŸ”‘ Keyword Research":
     st.markdown(
         """
         <div class="page-header-wrap">
             <div class="eyebrow">KEYWORD &amp; INTENT INTELLIGENCE</div>
-            <h2 class="page-main-title">🔑 Keyword Research &amp; On-Page Analyzer</h2>
+            <h2 class="page-main-title">ðŸ”‘ Keyword Research &amp; On-Page Analyzer</h2>
             <p class="page-sub-desc">Seed keyword se long-tail ideas nikaalein ya kisi page URL se keyword density aur intent analyze karein.</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
     with st.container(border=True):
-        kw_tab1, kw_tab2 = st.tabs(["💡 Seed Keyword & Autocomplete", "📄 On-Page URL Keyword Extractor"])
+        kw_tab1, kw_tab2 = st.tabs(["ðŸ’¡ Seed Keyword & Autocomplete", "ðŸ“„ On-Page URL Keyword Extractor"])
         with kw_tab1:
             seed_kw = st.text_input("Enter Seed Keyword", placeholder="e.g. guest post outreach, technical seo audit", key="kw_seed_input")
             max_ideas = st.slider("Max keyword ideas", 10, 80, 35, key="kw_max_ideas")
-            if st.button("🚀 Generate Keyword Ideas", type="primary", use_container_width=True, key="kw_seed_btn"):
+            if st.button("ðŸš€ Generate Keyword Ideas", type="primary", use_container_width=True, key="kw_seed_btn"):
                 if not clean_text(seed_kw):
                     st.error("Please enter a seed keyword.")
                 else:
@@ -4351,7 +4565,7 @@ elif page == "🔑 Keyword Research":
         with kw_tab2:
             kw_url = st.text_input("Enter Page / Article URL", placeholder="https://example.com/blog/seo-guide/", key="kw_url_input")
             top_n_kw = st.slider("Top keywords to extract", 10, 60, 25, key="kw_top_n")
-            if st.button("🔍 Analyze Page Keywords", type="primary", use_container_width=True, key="kw_url_btn"):
+            if st.button("ðŸ” Analyze Page Keywords", type="primary", use_container_width=True, key="kw_url_btn"):
                 if not ensure_url(kw_url):
                     st.error("Please enter a valid URL.")
                 else:
@@ -4375,23 +4589,23 @@ elif page == "🔑 Keyword Research":
 # =========================================================
 # 19C. PAGE: COMPETITOR ANALYSIS
 # =========================================================
-elif page == "⚔️ Competitor Analysis":
+elif page == "âš”ï¸ Competitor Analysis":
     st.markdown(
         """
         <div class="page-header-wrap">
             <div class="eyebrow">COMPETITIVE INTELLIGENCE</div>
-            <h2 class="page-main-title">⚔️ Competitor SEO &amp; Backlink Gap Analysis</h2>
+            <h2 class="page-main-title">âš”ï¸ Competitor SEO &amp; Backlink Gap Analysis</h2>
             <p class="page-sub-desc">Apni website ko competitors ke saath compare karein: On-Page SEO Health Score, content length aur missing backlinks.</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
     with st.container(border=True):
-        c_tab1, c_tab2 = st.tabs(["📊 Side-by-Side On-Page & Technical Audit", "🔗 Backlink & Anchor Gap"])
+        c_tab1, c_tab2 = st.tabs(["ðŸ“Š Side-by-Side On-Page & Technical Audit", "ðŸ”— Backlink & Anchor Gap"])
         with c_tab1:
             your_site_input = st.text_input("Your Website / Page URL", placeholder="https://yourwebsite.com", key="comp_your_url")
             comp_urls_input = st.text_area("Competitor URLs (one per line, up to 5)", height=120, placeholder="https://competitor1.com\nhttps://competitor2.com", key="comp_list_urls")
-            if st.button("🚀 Run Competitor SEO Audit", type="primary", use_container_width=True, key="comp_audit_btn"):
+            if st.button("ðŸš€ Run Competitor SEO Audit", type="primary", use_container_width=True, key="comp_audit_btn"):
                 your_norm = ensure_url(your_site_input)
                 comp_list = parse_raw_url_list(comp_urls_input.splitlines())[:5]
                 if not your_norm and not comp_list:
@@ -4412,7 +4626,7 @@ elif page == "⚔️ Competitor Analysis":
             gap_your_dom = st.text_input("Your Root Domain", placeholder="yourwebsite.com", key="gap_your_domain")
             gap_comp_doms = st.text_area("Competitor Root Domains (one per line)", height=110, placeholder="competitor1.com\ncompetitor2.com", key="gap_comp_domains")
             has_bl_data = st.session_state.backlink_df is not None and not st.session_state.backlink_df.empty
-            if st.button("🧭 Find Missing Backlink Opportunities", type="primary", use_container_width=True, key="comp_gap_btn"):
+            if st.button("ðŸ§­ Find Missing Backlink Opportunities", type="primary", use_container_width=True, key="comp_gap_btn"):
                 if not has_bl_data:
                     st.error("No backlink dataset found. Run Backlink Finder first.")
                 elif not get_root_domain(gap_your_dom) or not gap_comp_doms.strip():
@@ -4435,24 +4649,24 @@ elif page == "⚔️ Competitor Analysis":
         render_export_buttons(st.session_state.comp_gap_df, "competitor_backlink_gap", "Competitor Backlink Gap", key_prefix="comp_gap")
 
 # =========================================================
-# 19D. PAGE: EMAIL EXTRACTION (V21 — slow & deep)
+# 19D. PAGE: EMAIL EXTRACTION (V21 â€” slow & deep)
 # =========================================================
-elif page == "📧 Email Extraction":
+elif page == "ðŸ“§ Email Extraction":
     st.markdown(
         """
         <div class="page-header-wrap">
             <div class="eyebrow">DEEP OUTREACH EMAIL INTELLIGENCE</div>
-            <h2 class="page-main-title">📧 Deep Email Extraction (Slow & Thorough)</h2>
-            <p class="page-sub-desc">Har site ke <b>Homepage • Contact • Terms • Privacy • About • Advertise • Business Inquiries</b> pages
+            <h2 class="page-main-title">ðŸ“§ Deep Email Extraction (Slow & Thorough)</h2>
+            <p class="page-sub-desc">Har site ke <b>Homepage â€¢ Contact â€¢ Terms â€¢ Privacy â€¢ About â€¢ Advertise â€¢ Business Inquiries</b> pages
             ek ek karke scan hote hain (sitemap + footer links + fallback paths).
-            Emails teen columns mein: <b>Same Domain</b> (site@ ki emails) • <b>Gmail / Free Mail</b> •
+            Emails teen columns mein: <b>Same Domain</b> (site@ ki emails) â€¢ <b>Gmail / Free Mail</b> â€¢
             <b>Other Domain</b>. Hidden / obfuscated emails bhi pakde jaate hain.</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
     with st.container(border=True):
-        tab1, tab2, tab3 = st.tabs(["🔗 From Backlinks (Session)", "📂 Upload URL File", "✍️ Manual URL Input"])
+        tab1, tab2, tab3 = st.tabs(["ðŸ”— From Backlinks (Session)", "ðŸ“‚ Upload URL File", "âœï¸ Manual URL Input"])
         urls, backlink_map = [], {}
         with tab1:
             if st.session_state.backlink_df is not None and not st.session_state.backlink_df.empty:
@@ -4514,11 +4728,11 @@ elif page == "📧 Email Extraction":
 
         email_delay = max(float(delay), 1.0)
         st.caption(
-            f"⏱️ Har request ke beech {email_delay:.1f} second ka delay hai (sidebar se badhayein to aur slow hoga). "
+            f"â±ï¸ Har request ke beech {email_delay:.1f} second ka delay hai (sidebar se badhayein to aur slow hoga). "
             "Ek site mein 10 se 40 second lag sakte hain."
         )
 
-        if st.button("🐢 Start Deep Email Extraction", type="primary", use_container_width=True):
+        if st.button("ðŸ¢ Start Deep Email Extraction", type="primary", use_container_width=True):
             if dedupe_root:
                 seen, uniq = set(), []
                 for u in urls:
@@ -4584,7 +4798,7 @@ elif page == "📧 Email Extraction":
                                     site, {"emails": {}, "errors": [str(exc)[:150]], "pages": [], "page_log": [],
                                      "socials": set(), "phones": set(), "title": "", "is_live": False, "kinds": set()},
                                 ))
-                            progress.progress(i / len(urls), text=f"Done {i}/{len(urls)} • {round(time.time() - t0, 1)}s • last: {site}")
+                            progress.progress(i / len(urls), text=f"Done {i}/{len(urls)} â€¢ {round(time.time() - t0, 1)}s â€¢ last: {site}")
                             with worker_lock:
                                 snapshot = [{"Website": k, **v} for k, v in worker_status.items()]
                             monitor.dataframe(pd.DataFrame(snapshot), use_container_width=True, hide_index=True)
@@ -4594,19 +4808,19 @@ elif page == "📧 Email Extraction":
 
                 result_df = pd.DataFrame(records)
                 quality_order = {
-                    "A • Same Domain Priority": 0,
-                    "B • Same Domain Outreach Role": 1,
-                    "C • Same Domain Support": 2,
-                    "D • Gmail / Free Mail": 3,
-                    "E • Other Domain": 4,
+                    "A â€¢ Same Domain Priority": 0,
+                    "B â€¢ Same Domain Outreach Role": 1,
+                    "C â€¢ Same Domain Support": 2,
+                    "D â€¢ Gmail / Free Mail": 3,
+                    "E â€¢ Other Domain": 4,
                     "Vendor Site": 5,
-                    "—": 6,
+                    "â€”": 6,
                 }
                 result_df = result_df.sort_values("Quality", key=lambda s: s.map(quality_order)).reset_index(drop=True)
                 st.session_state.email_df = result_df
                 total_emails_found = int(result_df["Email Count"].sum()) if not result_df.empty else 0
                 record_scan_history("Email Extraction", f"{len(records)} websites", total_emails_found, len(records))
-                st.success(f"Completed {len(records)} websites in {round(time.time() - t0, 1)}s — {total_emails_found} emails found.")
+                st.success(f"Completed {len(records)} websites in {round(time.time() - t0, 1)}s â€” {total_emails_found} emails found.")
 
     if st.session_state.email_df is not None:
         email_df = st.session_state.email_df
@@ -4619,13 +4833,13 @@ elif page == "📧 Email Extraction":
         c6.metric("Other Domain", int(email_df["Other Domain Count"].sum()))
 
         with st.container(border=True):
-            st.markdown("#### 🔍 Filter & Sort")
+            st.markdown("#### ðŸ” Filter & Sort")
             fc1, fc2, fc3, fc4 = st.columns([1.2, 1.3, 1.3, 1.5])
             with fc1:
                 only_with_emails = st.checkbox("Sirf wo sites jahan email mili", value=False, key="em_only_with")
                 only_same = st.checkbox("Sirf Same Domain emails wali sites", value=False, key="em_only_same")
                 only_gmail = st.checkbox("Sirf Gmail / Free Mail wali sites", value=False, key="em_only_gmail")
-                hide_vendor_sites = st.checkbox("🚫 Vendor / Multi-Niche sites hide karo", value=False, key="em_hide_vendor")
+                hide_vendor_sites = st.checkbox("ðŸš« Vendor / Multi-Niche sites hide karo", value=False, key="em_hide_vendor")
             with fc2:
                 site_type_filter = st.multiselect(
                     "Site Type",
@@ -4682,7 +4896,7 @@ elif page == "📧 Email Extraction":
                 asc = sort_dir == "Top to Bottom"
                 display_email_df = display_email_df.sort_values(by=sort_col, ascending=asc).reset_index(drop=True)
 
-            st.markdown("### 📊 Complete Results (Same Domain • Gmail / Free Mail • Other Domain)")
+            st.markdown("### ðŸ“Š Complete Results (Same Domain â€¢ Gmail / Free Mail â€¢ Other Domain)")
             st.dataframe(display_email_df, use_container_width=True, hide_index=True)
 
             render_export_buttons(
@@ -4690,7 +4904,7 @@ elif page == "📧 Email Extraction":
                 "email_deep_report",
                 "Deep Email Extraction Report",
                 key_prefix="em_std",
-                section_label="📊 Export Complete Report (Excel filter ke saath)",
+                section_label="ðŸ“Š Export Complete Report (Excel filter ke saath)",
                 box_class="export-box-extracted",
             )
 
@@ -4705,49 +4919,49 @@ elif page == "📧 Email Extraction":
             ]
             outreach_df = display_email_df[[c for c in outreach_cols if c in display_email_df.columns]].copy()
 
-            st.markdown("### 🎯 Outreach Export (Category-wise columns)")
+            st.markdown("### ðŸŽ¯ Outreach Export (Category-wise columns)")
             st.dataframe(outreach_df, use_container_width=True, hide_index=True)
             render_export_buttons(
                 outreach_df,
                 "outreach_emails_categorized",
                 "Outreach Emails (Categorized)",
                 key_prefix="em_outreach",
-                section_label="🎯 Export Outreach File (Category columns + Gmail + Other Domain)",
+                section_label="ðŸŽ¯ Export Outreach File (Category columns + Gmail + Other Domain)",
                 box_class="export-box-outreach",
                 btn_labels=(
-                    "🎯 Outreach Excel (.xlsx)",
-                    "📝 Outreach Notepad (.txt)",
-                    "🚀 Outreach CSV (.csv)",
+                    "ðŸŽ¯ Outreach Excel (.xlsx)",
+                    "ðŸ“ Outreach Notepad (.txt)",
+                    "ðŸš€ Outreach CSV (.csv)",
                 ),
             )
             email_report_panel(outreach_df, "email_report", default_filename="outreach_emails_report.xlsx")
 
-            with st.expander("🔎 Page-by-page scan log (kaunsa page scan hua aur kya mila)"):
+            with st.expander("ðŸ”Ž Page-by-page scan log (kaunsa page scan hua aur kya mila)"):
                 log_df = display_email_df[["Website", "Pages Scanned", "Page Log", "Errors"]].copy()
                 st.dataframe(log_df, use_container_width=True, hide_index=True)
 
 # =========================================================
 # 19D-1. PAGE: INTEGRATED NEW EMAIL FILTER TOOL
 # =========================================================
-elif page == "🧰 Email Filters":
+elif page == "ðŸ§° Email Filters":
     render_integrated_email_filter()
 
 # =========================================================
 # 19E. PAGE: PROFESSIONAL TOXIC BACKLINK AUDIT & DA/PA (V18.0)
 # =========================================================
-elif page == "🛡️ Toxic Backlink Audit":
+elif page == "ðŸ›¡ï¸ Toxic Backlink Audit":
     st.markdown(
         """
         <div class="page-header-wrap">
             <div class="eyebrow">MOZ / AHREFS / SEMRUSH GRADE AUDIT</div>
-            <h2 class="page-main-title">🛡️ Toxic Backlink Risk, DA/PA &amp; Spam Score Audit</h2>
+            <h2 class="page-main-title">ðŸ›¡ï¸ Toxic Backlink Risk, DA/PA &amp; Spam Score Audit</h2>
             <p class="page-sub-desc">Live crawl + multi-signal toxicity calibration: <b>URL, Title, Anchor Text, Spam Score %, DA, PA, Link Type (DoFollow/NoFollow)</b> aur Google Disavow file.</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
     with st.container(border=True):
-        tox_tab1, tox_tab2, tox_tab3 = st.tabs(["✍️ Paste Backlink URLs", "📂 Upload CSV / TXT", "🔗 Import from Backlink Finder"])
+        tox_tab1, tox_tab2, tox_tab3 = st.tabs(["âœï¸ Paste Backlink URLs", "ðŸ“‚ Upload CSV / TXT", "ðŸ”— Import from Backlink Finder"])
         tox_candidates = []
         tox_label = "Manual List"
         with tox_tab1:
@@ -4777,7 +4991,7 @@ elif page == "🛡️ Toxic Backlink Audit":
         c_t1, c_t2, c_t3 = st.columns([2, 1, 1])
         with c_t1:
             target_dom_audit = st.text_input(
-                "Your Target Domain (Optional — helps detect exact Anchor Text & DoFollow/NoFollow on referring page)",
+                "Your Target Domain (Optional â€” helps detect exact Anchor Text & DoFollow/NoFollow on referring page)",
                 placeholder="e.g. techbullion.com or alphadigitalcrew.com",
                 key="tox_target_domain",
             )
@@ -4786,7 +5000,7 @@ elif page == "🛡️ Toxic Backlink Audit":
         with c_t3:
             tox_workers = st.number_input("Parallel Audit Workers", 1, 16, 10, key="tox_workers_num")
 
-        if st.button("🚀 Run Full DA/PA & Toxic Spam Audit", type="primary", use_container_width=True, key="tox_run_btn"):
+        if st.button("ðŸš€ Run Full DA/PA & Toxic Spam Audit", type="primary", use_container_width=True, key="tox_run_btn"):
             if not tox_candidates:
                 st.error("Please provide backlink URLs via paste, upload, or Backlink Finder session.")
             else:
@@ -4797,14 +5011,14 @@ elif page == "🛡️ Toxic Backlink Audit":
                 st.session_state.disavow_text = disavow_txt
                 flagged = int((df_tox["Spam Score Num"] >= int(disavow_threshold)).sum()) if not df_tox.empty else 0
                 record_scan_history("Toxic Backlink Audit", tox_label, len(df_tox), flagged)
-                st.success(f"Audited {len(df_tox)} backlinks — {flagged} high-risk link(s) flagged.")
+                st.success(f"Audited {len(df_tox)} backlinks â€” {flagged} high-risk link(s) flagged.")
 
     if st.session_state.toxic_df is not None and not st.session_state.toxic_df.empty:
         df_tox = st.session_state.toxic_df
         t1, t2, t3, t4, t5 = st.columns(5)
         t1.metric("Backlinks Audited", len(df_tox))
-        t2.metric("🔴 High Risk", int((df_tox["Spam Score Num"] >= 60).sum()))
-        t3.metric("🟡 Medium Risk", int(((df_tox["Spam Score Num"] >= 30) & (df_tox["Spam Score Num"] < 60)).sum()))
+        t2.metric("ðŸ”´ High Risk", int((df_tox["Spam Score Num"] >= 60).sum()))
+        t3.metric("ðŸŸ¡ Medium Risk", int(((df_tox["Spam Score Num"] >= 30) & (df_tox["Spam Score Num"] < 60)).sum()))
         t4.metric("Avg Spam Score", f"{round(df_tox['Spam Score Num'].mean(), 1)}%")
         t5.metric("Avg DA / PA", f"{round(df_tox['DA'].mean(), 1)} / {round(df_tox['PA'].mean(), 1)}")
 
@@ -4812,7 +5026,7 @@ elif page == "🛡️ Toxic Backlink Audit":
         display_tox = df_tox[[c for c in moz_cols if c in df_tox.columns]].copy()
 
         with st.container(border=True):
-            st.markdown("### 🛡️ Backlink Audit Results (URL • Title • Anchor Text • Spam Score • DA • PA • Link Type)")
+            st.markdown("### ðŸ›¡ï¸ Backlink Audit Results (URL â€¢ Title â€¢ Anchor Text â€¢ Spam Score â€¢ DA â€¢ PA â€¢ Link Type)")
             st.dataframe(display_tox, use_container_width=True, hide_index=True)
 
             moz_export_df = display_tox[["URL", "Title", "Anchor Text", "Spam Score", "DA", "PA", "Link Type"]].copy()
@@ -4821,21 +5035,21 @@ elif page == "🛡️ Toxic Backlink Audit":
                 "backlink_audit_moz_format",
                 "Backlink Audit (DA PA Spam Score)",
                 key_prefix="tox_moz_exp",
-                section_label="📊 Export Professional Audit Report (URL • Title • Anchor Text • Spam Score • DA • PA • Link Type)",
+                section_label="ðŸ“Š Export Professional Audit Report (URL â€¢ Title â€¢ Anchor Text â€¢ Spam Score â€¢ DA â€¢ PA â€¢ Link Type)",
                 box_class="export-box-extracted",
                 btn_labels=(
-                    "📊 Audit Excel (.xlsx)",
-                    "📝 Audit Notepad (.txt)",
-                    "📄 Audit CSV (.csv)",
+                    "ðŸ“Š Audit Excel (.xlsx)",
+                    "ðŸ“ Audit Notepad (.txt)",
+                    "ðŸ“„ Audit CSV (.csv)",
                 ),
             )
             email_report_panel(moz_export_df, "tox_email_panel", default_filename="backlink_audit_report.xlsx")
 
         with st.container(border=True):
-            st.markdown("### 📄 Auto-Generated Google Disavow File (`disavow.txt`)")
+            st.markdown("### ðŸ“„ Auto-Generated Google Disavow File (`disavow.txt`)")
             st.code(st.session_state.disavow_text, language="text")
             st.download_button(
-                "⬇️ Download Google Disavow (.txt)",
+                "â¬‡ï¸ Download Google Disavow (.txt)",
                 st.session_state.disavow_text.encode("utf-8"),
                 f"google_disavow_{datetime.now().strftime('%Y%m%d')}.txt",
                 "text/plain",
@@ -4847,12 +5061,12 @@ elif page == "🛡️ Toxic Backlink Audit":
 # =========================================================
 # 19F. PAGE: CONTENT GAP ANALYSIS
 # =========================================================
-elif page == "🧠 Content Gap Analysis":
+elif page == "ðŸ§  Content Gap Analysis":
     st.markdown(
         """
         <div class="page-header-wrap">
             <div class="eyebrow">TOPICAL AUTHORITY ENGINE</div>
-            <h2 class="page-main-title">🧠 Content &amp; Topic Gap Analysis</h2>
+            <h2 class="page-main-title">ðŸ§  Content &amp; Topic Gap Analysis</h2>
             <p class="page-sub-desc">Apne page ko competitors ke saath compare karein aur missing topics/subtopics nikaalein.</p>
         </div>
         """,
@@ -4861,7 +5075,7 @@ elif page == "🧠 Content Gap Analysis":
     with st.container(border=True):
         cg_your_url = st.text_input("Your Page / Article URL", placeholder="https://yourwebsite.com/blog/seo-guide", key="cg_your_url")
         cg_comp_urls = st.text_area("Competitor Page URLs (one per line, up to 5)", height=130, placeholder="https://competitor1.com/seo-guide", key="cg_comp_urls")
-        if st.button("🚀 Analyze Content & Topic Gaps", type="primary", use_container_width=True, key="cg_run_btn"):
+        if st.button("ðŸš€ Analyze Content & Topic Gaps", type="primary", use_container_width=True, key="cg_run_btn"):
             comps = parse_raw_url_list(cg_comp_urls.splitlines())[:5]
             if not ensure_url(cg_your_url) or not comps:
                 st.error("Please enter your page URL and at least one valid competitor URL.")
@@ -4884,12 +5098,12 @@ elif page == "🧠 Content Gap Analysis":
 # =========================================================
 # 19G. PAGE: SERP HISTORY TRACKER
 # =========================================================
-elif page == "📈 SERP History Tracker":
+elif page == "ðŸ“ˆ SERP History Tracker":
     st.markdown(
         """
         <div class="page-header-wrap">
             <div class="eyebrow">RANKING MONITOR</div>
-            <h2 class="page-main-title">📈 Live SERP Position &amp; History Tracker</h2>
+            <h2 class="page-main-title">ðŸ“ˆ Live SERP Position &amp; History Tracker</h2>
             <p class="page-sub-desc">Target keyword ke liye apni domain ki live Top-30 SERP position check karein.</p>
         </div>
         """,
@@ -4901,7 +5115,7 @@ elif page == "📈 SERP History Tracker":
             serp_kw = st.text_input("Target Keyword", placeholder="e.g. guest posting service", key="serp_kw_input")
         with s2:
             serp_dom = st.text_input("Target Domain", placeholder="e.g. alphadigitalcrew.com", key="serp_dom_input")
-        if st.button("📡 Check & Log Live SERP Position", type="primary", use_container_width=True, key="serp_check_btn"):
+        if st.button("ðŸ“¡ Check & Log Live SERP Position", type="primary", use_container_width=True, key="serp_check_btn"):
             if not clean_text(serp_kw) or not clean_text(serp_dom):
                 st.error("Please enter both a target keyword and a target domain.")
             else:
@@ -4912,7 +5126,7 @@ elif page == "📈 SERP History Tracker":
                 else:
                     st.session_state.serp_history_list.insert(0, entry)
                     record_scan_history("SERP Tracker", f"{entry['Keyword']} ({entry['Target Domain']})", entry["Position"], 30)
-                    st.success(f"Logged: **{entry['Keyword']}** → **{entry['Rank Label']}**")
+                    st.success(f"Logged: **{entry['Keyword']}** â†’ **{entry['Rank Label']}**")
 
     if st.session_state.serp_history_list:
         df_serp = pd.DataFrame(st.session_state.serp_history_list)
@@ -4923,12 +5137,12 @@ elif page == "📈 SERP History Tracker":
 # =========================================================
 # 19H. PAGE: KEYWORD DIFFICULTY
 # =========================================================
-elif page == "🎯 Keyword Difficulty":
+elif page == "ðŸŽ¯ Keyword Difficulty":
     st.markdown(
         """
         <div class="page-header-wrap">
             <div class="eyebrow">SERP COMPETITION INTELLIGENCE</div>
-            <h2 class="page-main-title">🎯 Keyword Difficulty (KD) Scoring</h2>
+            <h2 class="page-main-title">ðŸŽ¯ Keyword Difficulty (KD) Scoring</h2>
             <p class="page-sub-desc">Top-10 SERP competitors aur competition difficulty score (0-100) calculate karein.</p>
         </div>
         """,
@@ -4936,7 +5150,7 @@ elif page == "🎯 Keyword Difficulty":
     )
     with st.container(border=True):
         kd_kw_input = st.text_input("Enter Target Keyword", placeholder="e.g. buy high da backlinks", key="kd_kw_box")
-        if st.button("🎯 Calculate Keyword Difficulty Score", type="primary", use_container_width=True, key="kd_calc_btn"):
+        if st.button("ðŸŽ¯ Calculate Keyword Difficulty Score", type="primary", use_container_width=True, key="kd_calc_btn"):
             if not clean_text(kd_kw_input):
                 st.error("Please enter a keyword to analyze.")
             else:
@@ -4959,11 +5173,11 @@ elif page == "🎯 Keyword Difficulty":
 # =========================================================
 # 20. PAGE: REPORTS CENTER
 # =========================================================
-elif page == "📊 Reports Center":
+elif page == "ðŸ“Š Reports Center":
     st.markdown(
         """
         <div class="page-header-wrap">
-            <h2 class="page-main-title">📊 Reports Center</h2>
+            <h2 class="page-main-title">ðŸ“Š Reports Center</h2>
             <p class="page-sub-desc">Access, download, or email all reports generated during this session.</p>
         </div>
         """,
@@ -4973,44 +5187,44 @@ elif page == "📊 Reports Center":
         has_any = False
         if st.session_state.backlink_df is not None:
             has_any = True
-            st.markdown("### 🔗 Extracted Backlinks Report")
+            st.markdown("### ðŸ”— Extracted Backlinks Report")
             st.dataframe(st.session_state.backlink_df, use_container_width=True, hide_index=True)
             render_export_buttons(st.session_state.backlink_df, "complete_backlinks", "Complete Backlink Report", key_prefix="rc_bl")
             email_report_panel(st.session_state.backlink_df, "rc_bl_email", default_filename="complete_backlinks.xlsx")
         if st.session_state.backlink_verification_df is not None:
             has_any = True
             st.divider()
-            st.markdown("### 🛡️ Live Backlink Verification Report")
+            st.markdown("### ðŸ›¡ï¸ Live Backlink Verification Report")
             st.dataframe(st.session_state.backlink_verification_df, use_container_width=True, hide_index=True)
             render_export_buttons(st.session_state.backlink_verification_df, "rc_verified_backlinks", "Verified Backlinks", key_prefix="rc_vbl")
         if st.session_state.toxic_df is not None:
             has_any = True
             st.divider()
-            st.markdown("### 🛡️ Toxic Backlink & DA/PA Audit Report")
+            st.markdown("### ðŸ›¡ï¸ Toxic Backlink & DA/PA Audit Report")
             st.dataframe(st.session_state.toxic_df, use_container_width=True, hide_index=True)
             render_export_buttons(st.session_state.toxic_df, "rc_toxic_audit", "Toxic Backlink Audit", key_prefix="rc_tox")
         if st.session_state.email_df is not None:
             has_any = True
             st.divider()
-            st.markdown("### 📧 Email Extraction Report")
+            st.markdown("### ðŸ“§ Email Extraction Report")
             st.dataframe(st.session_state.email_df, use_container_width=True, hide_index=True)
             render_export_buttons(st.session_state.email_df, "rc_emails", "Email Report", key_prefix="rc_em")
         if st.session_state.unique_domain_df is not None:
             has_any = True
             st.divider()
-            st.markdown("### 🌐 Unique Domains Report")
+            st.markdown("### ðŸŒ Unique Domains Report")
             st.dataframe(st.session_state.unique_domain_df, use_container_width=True, hide_index=True)
             render_export_buttons(st.session_state.unique_domain_df, "rc_unique_domains", "Unique Domains", key_prefix="rc_ud")
         if st.session_state.keyword_df is not None:
             has_any = True
             st.divider()
-            st.markdown("### 🔑 Keyword Research Report")
+            st.markdown("### ðŸ”‘ Keyword Research Report")
             st.dataframe(st.session_state.keyword_df, use_container_width=True, hide_index=True)
             render_export_buttons(st.session_state.keyword_df, "rc_keywords", "Keyword Research", key_prefix="rc_kw")
         if st.session_state.comp_audit_df is not None:
             has_any = True
             st.divider()
-            st.markdown("### ⚔️ Competitor SEO Audit Report")
+            st.markdown("### âš”ï¸ Competitor SEO Audit Report")
             st.dataframe(st.session_state.comp_audit_df, use_container_width=True, hide_index=True)
             render_export_buttons(st.session_state.comp_audit_df, "rc_comp_audit", "Competitor SEO Audit", key_prefix="rc_ca")
         if not has_any:
@@ -5019,20 +5233,20 @@ elif page == "📊 Reports Center":
 # =========================================================
 # 21. PAGE: SCAN HISTORY
 # =========================================================
-elif page == "🕒 Scan History":
+elif page == "ðŸ•’ Scan History":
     st.markdown(
         """
         <div class="page-header-wrap">
             <div class="eyebrow">ACTIVITY LOG</div>
-            <h2 class="page-main-title">🕒 Scan History &amp; Analytics</h2>
-            <p class="page-sub-desc">Har scan ka record — filter, search, analytics aur export.</p>
+            <h2 class="page-main-title">ðŸ•’ Scan History &amp; Analytics</h2>
+            <p class="page-sub-desc">Har scan ka record â€” filter, search, analytics aur export.</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
     hist = pd.DataFrame(st.session_state.scan_history)
     if hist.empty:
-        st.markdown('<div class="empty-state"><div style="font-size:42px">🗂️</div><h3>Abhi koi scan nahi hua</h3><p>Kisi bhi tool se scan shuru karein — yahan record aa jayega.</p></div>', unsafe_allow_html=True)
+        st.markdown('<div class="empty-state"><div style="font-size:42px">ðŸ—‚ï¸</div><h3>Abhi koi scan nahi hua</h3><p>Kisi bhi tool se scan shuru karein â€” yahan record aa jayega.</p></div>', unsafe_allow_html=True)
     else:
         hist["Timestamp"] = pd.to_datetime(hist["Timestamp"], errors="coerce")
         k1, k2, k3, k4 = st.columns(4)
@@ -5048,7 +5262,7 @@ elif page == "🕒 Scan History":
             exp = hist.copy()
             exp["Timestamp"] = exp["Timestamp"].astype(str)
             render_export_buttons(exp.drop(columns=["ID"], errors="ignore"), "scan_history", "Scan History", key_prefix="hist")
-            if st.button("🗑️ Clear ALL History", use_container_width=True):
+            if st.button("ðŸ—‘ï¸ Clear ALL History", use_container_width=True):
                 st.session_state.scan_history = []
                 with sqlite3.connect(HISTORY_DB) as conn:
                     conn.execute("DELETE FROM scan_history")
@@ -5058,25 +5272,25 @@ elif page == "🕒 Scan History":
 # =========================================================
 # 22. PAGE: SETTINGS & 1-CLICK EMAIL CONFIGURATION
 # =========================================================
-elif page == "⚙️ Settings":
+elif page == "âš™ï¸ Settings":
     st.markdown(
         """
         <div class="page-header-wrap">
-            <h2 class="page-main-title">⚙️ Settings &amp; Default Sender Email Setup</h2>
-            <p class="page-sub-desc">Ek dafa apni Sender Email aur App Password save karein — phir har report mein sirf Customer ki Email daal kar send karein.</p>
+            <h2 class="page-main-title">âš™ï¸ Settings &amp; Default Sender Email Setup</h2>
+            <p class="page-sub-desc">Ek dafa apni Sender Email aur App Password save karein â€” phir har report mein sirf Customer ki Email daal kar send karein.</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
     with st.container(border=True):
-        st.markdown("### ✉️ Default Sender SMTP Configuration (1-Click Customer Reporting)")
+        st.markdown("### âœ‰ï¸ Default Sender SMTP Configuration (1-Click Customer Reporting)")
         cfg = st.session_state.get("smtp_cfg") or load_smtp_config()
         c1, c2 = st.columns([3, 1])
         s_host = c1.text_input("SMTP Host", value=cfg.get("smtp_host", "smtp.gmail.com"), key="set_smtp_host")
         s_port = c2.number_input("SMTP TLS Port", min_value=1, max_value=65535, value=int(cfg.get("smtp_port", 587)), key="set_smtp_port")
         s_user = st.text_input("Your Sender Email (Gmail / Business Email)", value=cfg.get("smtp_user", ""), placeholder="you@gmail.com", key="set_smtp_user")
         s_pass = st.text_input("SMTP App Password", value=cfg.get("smtp_password", ""), type="password", placeholder="16-character Gmail App Password", key="set_smtp_pass")
-        if st.button("💾 Save Sender Email Settings", type="primary", use_container_width=True, key="save_smtp_btn"):
+        if st.button("ðŸ’¾ Save Sender Email Settings", type="primary", use_container_width=True, key="save_smtp_btn"):
             new_cfg = {
                 "smtp_host": s_host.strip(),
                 "smtp_port": int(s_port),
@@ -5085,9 +5299,9 @@ elif page == "⚙️ Settings":
             }
             save_smtp_config(new_cfg)
             st.session_state.smtp_cfg = new_cfg
-            st.success("✅ Sender SMTP settings saved! Ab har report mein sirf customer ki email daal kar send karein.")
+            st.success("âœ… Sender SMTP settings saved! Ab har report mein sirf customer ki email daal kar send karein.")
 
     with st.container(border=True):
-        st.markdown("### ∞ Unlimited Access & Playwright Browser")
-        st.success("Koi plan limit nahi — pages, articles aur bulk URLs sab unlimited hain.")
+        st.markdown("### âˆž Unlimited Access & Playwright Browser")
+        st.success("Koi plan limit nahi â€” pages, articles aur bulk URLs sab unlimited hain.")
         st.code("pip install playwright\nplaywright install chromium", language="bash")
