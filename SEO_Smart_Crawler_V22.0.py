@@ -38,7 +38,7 @@ except Exception:
 # =========================================================
 # 1. PAGE & VERSION CONFIGURATION
 # =========================================================
-VERSION = "23.0"
+VERSION = "23.1"
 st.set_page_config(
     page_title=f"SEO Smart Crawler V{VERSION}",
     page_icon="🚀",
@@ -69,6 +69,25 @@ def load_smtp_config() -> dict:
 def save_smtp_config(cfg: dict):
     with open(SMTP_CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
+
+BLACKLIST_FILE = os.path.join(BASE_DIR, "domain_blacklist.json")
+
+def load_domain_blacklist() -> list:
+    try:
+        if os.path.exists(BLACKLIST_FILE):
+            with open(BLACKLIST_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return sorted({str(d).strip().lower() for d in data.get("domains", []) if str(d).strip()})
+    except Exception:
+        pass
+    return []
+
+def save_domain_blacklist(domains) -> None:
+    try:
+        with open(BLACKLIST_FILE, "w", encoding="utf-8") as f:
+            json.dump({"domains": sorted(set(domains))}, f, indent=2)
+    except Exception:
+        pass
 
 # =========================================================
 # 2. CONSTANTS & REGEX RULES
@@ -3231,6 +3250,9 @@ STATE_DEFAULTS = {
     "email_worker_status": {},
     "email_scan_running": False,
     "email_filter_selected": [],
+    "domain_filter_df": None,
+    "domain_blacklist": load_domain_blacklist(),
+    "domain_filter_label": "",
 }
 for key, default_val in STATE_DEFAULTS.items():
     if key not in st.session_state:
@@ -3295,6 +3317,259 @@ def record_scan_history(tool_name: str, target_summary: str, primary_count: int,
         pass
 
 # =========================================================
+# 16B. DOMAIN FILTER ENGINE (Include / Exclude • TLD • Junk)
+# =========================================================
+COMMON_TLD_CHOICES = [
+    ".com", ".net", ".org", ".edu", ".gov", ".pk", ".co.uk", ".in",
+    ".io", ".info", ".biz", ".co", ".us", ".ae",
+]
+SHARE_LINK_DOMAINS = {
+    "bit.ly", "goo.gl", "t.co", "ow.ly", "tinyurl.com", "buff.ly", "lnkd.in",
+    "wa.me", "addthis.com", "sharethis.com", "addtoany.com", "is.gd", "rebrand.ly",
+}
+PLATFORM_DOMAINS = {
+    "google.com", "apple.com", "microsoft.com", "amazon.com", "wordpress.com",
+    "wordpress.org", "wp.com", "blogspot.com", "wixsite.com", "medium.com",
+    "github.com", "cloudflare.com", "w3.org", "schema.org", "gravatar.com",
+    "wikipedia.org", "archive.org",
+}
+WA_DOCS_DOMAINS = {
+    "whatsapp.com", "api.whatsapp.com", "chat.whatsapp.com", "web.whatsapp.com", "wa.me", "wa.link",
+    "docs.google.com", "drive.google.com", "sheets.google.com", "slides.google.com", "forms.gle",
+    "forms.google.com", "dropbox.com", "1drv.ms", "onedrive.live.com", "docdroid.net", "scribd.com",
+    "slideshare.net", "notion.so", "notion.site", "docs.microsoft.com", "office.com",
+}
+WA_DOCS_GROUP = "WhatsApp & Docs / file-sharing links"
+JUNK_DOMAIN_GROUPS = {
+    WA_DOCS_GROUP: WA_DOCS_DOMAINS,
+    "Social media": SOCIAL_DOMAINS,
+    "Free mail (gmail, yahoo, outlook...)": FREE_MAIL_DOMAINS,
+    "Share links & URL shorteners": SHARE_LINK_DOMAINS,
+    "Big platforms / infra": PLATFORM_DOMAINS,
+}
+
+def _df_host(value) -> str:
+    """Host from a URL, bare domain or email address ('' if not found)."""
+    text = str(value or "").strip().lower()
+    if not text or text in ("nan", "none"):
+        return ""
+    if "@" in text and "://" not in text:
+        text = text.rsplit("@", 1)[1]
+    return get_host(text)
+
+def _host_in_set(host: str, domain_set) -> bool:
+    """True if host or any parent domain of it is in domain_set (subdomains included)."""
+    if not host or not domain_set:
+        return False
+    parts = host.split(".")
+    return any(".".join(parts[i:]) in domain_set for i in range(len(parts) - 1))
+
+def parse_domain_list(raw) -> set:
+    """'example.com, https://www.foo.com/x, *.bar.com' -> {'example.com','foo.com','bar.com'}"""
+    out = set()
+    for tok in re.split(r"[\s,;|]+", str(raw or "")):
+        tok = tok.strip().strip("'\"").lstrip("*.")
+        if not tok:
+            continue
+        host = _df_host(tok)
+        if host and "." in host:
+            out.add(host)
+    return out
+
+def parse_tld_list(items) -> set:
+    """['.com', 'pk', '*.co.uk'] -> {'com','pk','co.uk'}"""
+    out = set()
+    for item in items:
+        for tok in re.split(r"[\s,;|]+", str(item or "")):
+            tok = tok.strip().lower().lstrip("*.").strip(".")
+            if tok and re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*", tok):
+                out.add(tok)
+    return out
+
+def domain_filter_check(value, cfg):
+    """Return (keep: bool, reason: str).
+    Priority: My blacklist > Exclude list > Junk groups > TLD rule > Include list."""
+    if not cfg or not cfg.get("active"):
+        return True, ""
+    raw = str(value or "")
+    host = _df_host(raw)
+    if not host:
+        # A domain we cannot read can never satisfy a whitelist.
+        return (False, "No readable domain") if cfg.get("include") else (True, "")
+    if cfg.get("blacklist") and _host_in_set(host, cfg["blacklist"]):
+        return False, "My blacklist"
+    if cfg.get("exclude") and _host_in_set(host, cfg["exclude"]):
+        return False, "Excluded domain"
+    for group in cfg.get("junk", []):
+        if _host_in_set(host, JUNK_DOMAIN_GROUPS.get(group, set())):
+            return False, f"Junk: {group}"
+        if group.startswith("Share links") and "://" in raw:
+            low = raw.lower()
+            if any(p in low for p in SHARE_URL_PATTERNS):
+                return False, f"Junk: {group}"
+    tlds, mode = cfg.get("tlds", set()), cfg.get("tld_mode", "off")
+    if mode == "exclude":
+        # Protected TLDs (.com / .pk by default) are never removed by the TLD rule.
+        tlds = tlds - cfg.get("protect_tlds", set())
+    if tlds and mode != "off":
+        matched = any(host.endswith("." + t) for t in tlds)
+        if mode == "only" and not matched:
+            return False, "TLD not allowed"
+        if mode == "exclude" and matched:
+            return False, "TLD blocked"
+    if cfg.get("include") and not _host_in_set(host, cfg["include"]):
+        return False, "Not in include list"
+    return True, ""
+
+def filter_urls_by_domain(urls, cfg):
+    """Filter a list of URLs. Returns (kept_urls, skipped=[(url, reason), ...])."""
+    kept, skipped = [], []
+    for u in urls:
+        ok, why = domain_filter_check(u, cfg)
+        if ok:
+            kept.append(u)
+        else:
+            skipped.append((u, why))
+    return kept, skipped
+
+def apply_domain_filter_df(df, cfg, columns):
+    """Filter a DataFrame row-wise using the first non-empty column from `columns`.
+    Returns (filtered_df, Counter_of_removal_reasons)."""
+    reasons = Counter()
+    if df is None or df.empty or not cfg or not cfg.get("active"):
+        return df, reasons
+    cols = [c for c in columns if c in df.columns]
+    if not cols:
+        return df, reasons
+    keep = []
+    for row in df[cols].astype(str).itertuples(index=False):
+        value = next((v for v in row if v.strip() not in ("", "nan", "None")), "")
+        ok, why = domain_filter_check(value, cfg)
+        keep.append(ok)
+        if not ok:
+            reasons[why] += 1
+    return df[keep], reasons
+
+def format_filter_reasons(reasons) -> str:
+    return " • ".join(f"{k}: {v}" for k, v in reasons.most_common())
+
+def render_filtered_list_block(df, key_prefix, filename, title):
+    """Visible copy box + plain-list download + full table export for a URL result table."""
+    if df is None or df.empty:
+        st.info("Is list mein abhi koi entry nahi hai.")
+        return
+    fmt = st.radio("📋 Copy format", ["URLs", "Root domains (unique)"], horizontal=True, key=f"{key_prefix}_copy_fmt")
+    if fmt == "URLs":
+        values = df["URL"].astype(str).tolist()
+    else:
+        values = list(dict.fromkeys(df["Root Domain"].astype(str)))
+    values = [v for v in values if v.strip()]
+    text = "\n".join(values)
+    st.markdown(f"**📋 Copy list ({len(values)})** — box ke top-right corner mein copy icon dabayein")
+    try:
+        st.code(text, language=None, height=220)
+    except TypeError:
+        st.code(text, language=None)
+    st.download_button(
+        f"⬇️ Download {fmt} list (.txt)", text.encode("utf-8"), f"{filename}_list.txt", "text/plain",
+        use_container_width=True, key=f"{key_prefix}_plain_txt",
+    )
+    render_export_buttons(df, filename, title, key_prefix=key_prefix, show_copy_box=False)
+
+def add_to_blacklist(domains) -> int:
+    cur = set(st.session_state.domain_blacklist)
+    new = {d for d in domains if d} - cur
+    if new:
+        merged = sorted(cur | new)
+        st.session_state.domain_blacklist = merged
+        save_domain_blacklist(merged)
+    return len(new)
+
+def remove_from_blacklist(domains) -> int:
+    cur = set(st.session_state.domain_blacklist)
+    gone = cur & set(domains)
+    if gone:
+        merged = sorted(cur - gone)
+        st.session_state.domain_blacklist = merged
+        save_domain_blacklist(merged)
+    return len(gone)
+
+def bl_cb_add_text(text_key):
+    new = parse_domain_list(st.session_state.get(text_key, ""))
+    n = add_to_blacklist(new)
+    st.session_state["bl_msg"] = (
+        f"✅ {n} naye domain(s) blacklist mein add hue." if new else "Koi valid domain nahi mila."
+    )
+    st.session_state[text_key] = ""
+
+def bl_cb_add_picked(pick_key):
+    n = add_to_blacklist(set(st.session_state.get(pick_key, [])))
+    st.session_state["bl_msg"] = f"✅ {n} domain(s) blacklist mein add hue. Naye result ke liye filter dobara Apply karein."
+    st.session_state[pick_key] = []
+
+def bl_cb_remove_picked(pick_key):
+    n = remove_from_blacklist(set(st.session_state.get(pick_key, [])))
+    st.session_state["bl_msg"] = f"✅ {n} domain(s) blacklist se hata diye."
+    st.session_state[pick_key] = []
+
+def bl_cb_clear():
+    n = remove_from_blacklist(set(st.session_state.domain_blacklist))
+    st.session_state["bl_msg"] = f"✅ Poori blacklist clear ho gayi ({n} domains)."
+
+def render_domain_filter_panel(key_prefix, title="🌐 Domain Filter (Include / Exclude • TLD • Junk)", expanded=False, help_text=""):
+    """Renders the filter UI inside an expander and returns the cfg dict."""
+    with st.expander(title, expanded=expanded):
+        st.caption(help_text or "Priority: My blacklist → Exclude list → Junk domains → TLD rule → Include list. Subdomains automatically cover hote hain (example.com = blog.example.com).")
+        c1, c2 = st.columns(2)
+        with c1:
+            inc_raw = st.text_area(
+                "✅ Include list (sirf yehi domains rakho)", height=110, key=f"{key_prefix}_dom_inc",
+                placeholder="example.com\nanother.com\n(khali = sab allowed)",
+            )
+        with c2:
+            exc_raw = st.text_area(
+                "⛔ Exclude list (ye domains hata do)", height=110, key=f"{key_prefix}_dom_exc",
+                placeholder="spam-site.com\nbadblog.net",
+            )
+        t1, t2 = st.columns([1, 2])
+        with t1:
+            tld_label = st.radio(
+                "TLD rule", ["Off", "Sirf ye TLDs rakho", "Ye TLDs hata do"],
+                key=f"{key_prefix}_tld_mode",
+            )
+        with t2:
+            tld_pick = st.multiselect("Common TLDs", COMMON_TLD_CHOICES, key=f"{key_prefix}_tld_pick")
+            tld_custom = st.text_input(
+                "Custom TLDs (comma separated)", placeholder=".org.pk, .ac.uk", key=f"{key_prefix}_tld_custom",
+            )
+        junk_pick = st.multiselect(
+            "🗑️ Junk domains hatao", list(JUNK_DOMAIN_GROUPS), default=[WA_DOCS_GROUP], key=f"{key_prefix}_junk_pick",
+            help="Social, free-mail, share/short links ya big platforms wali entries remove ho jayengi.",
+        )
+        b1, b2 = st.columns(2)
+        with b1:
+            use_bl = st.checkbox(
+                f"🚫 Meri saved blacklist use karo ({len(st.session_state.domain_blacklist)} domains)",
+                value=True, key=f"{key_prefix}_use_bl",
+                help="Blacklist '🧹 Domain Filter' tab mein manage hoti hai (add / remove / import).",
+            )
+        with b2:
+            protect_on = st.checkbox(
+                "🛡️ .com aur .pk ko TLD rule se kabhi mat hatao", value=True, key=f"{key_prefix}_protect_tld",
+                help="'Ye TLDs hata do' mode mein bhi .com aur .pk sites safe rahengi. Sirf aapki blacklist / exclude list se hi hatengi.",
+            )
+    include, exclude = parse_domain_list(inc_raw), parse_domain_list(exc_raw)
+    blacklist = set(st.session_state.domain_blacklist) if use_bl else set()
+    protect_tlds = {"com", "pk"} if protect_on else set()
+    tlds = parse_tld_list(list(tld_pick) + [tld_custom])
+    tld_mode = {"Off": "off", "Sirf ye TLDs rakho": "only", "Ye TLDs hata do": "exclude"}[tld_label]
+    return {
+        "include": include, "exclude": exclude, "tlds": tlds, "tld_mode": tld_mode,
+        "junk": list(junk_pick), "blacklist": blacklist, "protect_tlds": protect_tlds,
+        "active": bool(blacklist or include or exclude or junk_pick or (tlds and tld_mode != "off")),
+    }
+
+# =========================================================
 # 17. SIDEBAR NAVIGATION & SETTINGS
 # =========================================================
 with st.sidebar:
@@ -3311,6 +3586,7 @@ with st.sidebar:
     nav_items = [
         ("🔗 Backlink Finder", "🔗  Backlink Finder"),
         ("🌐 Unique Domain Finder", "🌐  Unique Domain Finder"),
+        ("🧹 Domain Filter", "🧹  Domain Filter"),
         ("🔑 Keyword Research", "🔑  Keyword Research"),
         ("⚔️ Competitor Analysis", "⚔️  Competitor Analysis"),
         ("🛡️ Toxic Backlink Audit", "🛡️  Toxic Backlink Audit"),
@@ -3715,6 +3991,161 @@ elif page == "🌐 Unique Domain Finder":
                 email_report_panel(active_view_df, "all_grouped_domain_email", default_filename="all_grouped_backlink_urls.xlsx")
 
 # =========================================================
+# 19A-2. PAGE: DOMAIN FILTER (Include / Exclude • TLD • Junk)
+# =========================================================
+elif page == "🧹 Domain Filter":
+    st.markdown(
+        """
+        <div class="page-header-wrap">
+            <div class="eyebrow">DOMAIN CLEANER • WHITELIST • BLACKLIST</div>
+            <h2 class="page-main-title">🧹 Domain Filter</h2>
+            <p class="page-sub-desc">URLs / domains ki list par <b>Include • Exclude • TLD • Junk</b> rules lagayein.
+            Kept aur Removed (wajah ke saath) dono lists alag export hoti hain.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    with st.container(border=True):
+        dfp_tab1, dfp_tab2, dfp_tab3 = st.tabs(["✍️ Paste URLs / Domains", "📂 Upload CSV / TXT", "🔗 Import from Session"])
+        dfp_items = []
+        dfp_label = "Manual Input"
+        with dfp_tab1:
+            dfp_pasted = st.text_area(
+                "Enter URLs or domains (one per line)", height=180, key="dfp_paste",
+                placeholder="https://example.com/post-1\nanother.com\nhttps://blog.facebook.com/page",
+            )
+            if dfp_pasted.strip():
+                dfp_items = parse_raw_url_list(dfp_pasted.splitlines())
+                dfp_label = f"Pasted ({len(dfp_items)} URLs)"
+        with dfp_tab2:
+            dfp_file = st.file_uploader("Upload CSV or TXT file", type=["csv", "txt"], key="dfp_upload")
+            if dfp_file:
+                dfp_items = parse_uploaded_urls(dfp_file)
+                dfp_label = f"File: {dfp_file.name}"
+        with dfp_tab3:
+            dfp_sources = {}
+            _bl = st.session_state.backlink_df
+            if _bl is not None and not _bl.empty and "Backlink URL" in _bl.columns:
+                dfp_sources["Backlink Finder URLs"] = _bl["Backlink URL"].dropna().astype(str).tolist()
+            _ud = st.session_state.unique_domain_df
+            if _ud is not None and not _ud.empty and "Representative URL" in _ud.columns:
+                dfp_sources["Unique Domain Finder"] = _ud["Representative URL"].dropna().astype(str).tolist()
+            _em = st.session_state.email_df
+            if _em is not None and not _em.empty and "Website" in _em.columns:
+                dfp_sources["Email Extraction websites"] = _em["Website"].dropna().astype(str).tolist()
+            if dfp_sources:
+                dfp_picked = st.multiselect(
+                    "Kaunsi session lists import karni hain?", list(dfp_sources), key="dfp_sources_pick",
+                )
+                if dfp_picked:
+                    merged = []
+                    for name in dfp_picked:
+                        merged.extend(dfp_sources[name])
+                    dfp_items = parse_raw_url_list(merged)
+                    dfp_label = "Session: " + ", ".join(dfp_picked)
+                    st.info(f"{len(dfp_items)} unique URLs import hongi.")
+            else:
+                st.caption("Abhi session mein koi list nahi hai — pehle Backlink Finder / Unique Domain Finder / Email Extraction chalayein.")
+
+    _bl_msg = st.session_state.pop("bl_msg", "")
+    if _bl_msg:
+        st.success(_bl_msg)
+    with st.expander(f"🚫 My Blacklist ({len(st.session_state.domain_blacklist)} domains) — apni sites khud blacklist karein", expanded=False):
+        st.caption("Yahan add ki gayi sites save rehti hain aur har tool ke Domain Filter panel mein (checkbox on ho to) apply hoti hain. Subdomains bhi cover hoti hain.")
+        st.text_area(
+            "Blacklist mein add karein (ek line mein ek domain ya URL)", height=100, key="dfp_bl_add",
+            placeholder="spam-site.com\nhttps://badblog.net/post",
+        )
+        st.button("➕ Add to Blacklist", use_container_width=True, key="dfp_bl_add_btn",
+                  on_click=bl_cb_add_text, args=("dfp_bl_add",))
+        bl_file = st.file_uploader("📥 Ya blacklist file import karein (.txt / .csv)", type=["txt", "csv"], key="dfp_bl_file")
+        if bl_file is not None and st.button("📥 Import file to Blacklist", use_container_width=True, key="dfp_bl_import_btn"):
+            _imp = parse_domain_list(" ".join(parse_uploaded_urls(bl_file)))
+            _n = add_to_blacklist(_imp)
+            st.session_state["bl_msg"] = f"✅ File se {_n} naye domain(s) add hue." if _imp else "File mein koi valid domain nahi mila."
+            st.rerun()
+        _cur_bl = st.session_state.domain_blacklist
+        if _cur_bl:
+            st.dataframe(pd.DataFrame({"Blacklisted Domain": _cur_bl}), use_container_width=True, hide_index=True, height=220)
+            st.multiselect("Hatane ke liye domains select karein", _cur_bl, key="dfp_bl_remove_pick")
+            r1, r2, r3 = st.columns(3)
+            r1.button("➖ Remove selected", use_container_width=True, key="dfp_bl_remove_btn",
+                      on_click=bl_cb_remove_picked, args=("dfp_bl_remove_pick",))
+            r2.button("🗑️ Clear entire blacklist", use_container_width=True, key="dfp_bl_clear_btn", on_click=bl_cb_clear)
+            r3.download_button("⬇️ Download blacklist (.txt)", "\n".join(_cur_bl).encode("utf-8"),
+                               "my_domain_blacklist.txt", "text/plain", use_container_width=True, key="dfp_bl_dl")
+        else:
+            st.caption("Blacklist abhi khali hai.")
+
+    dfp_cfg = render_domain_filter_panel("dfp", title="🌐 Filter Rules", expanded=True)
+    dfp_unique = st.checkbox("Kept list mein ek root domain sirf ek dafa rakho", value=False, key="dfp_unique")
+
+    if st.button("🧹 Apply Domain Filter", type="primary", use_container_width=True, key="dfp_run"):
+        if not dfp_items:
+            st.error("Pehle URLs paste karein, file upload karein ya session list import karein.")
+        elif not dfp_cfg["active"]:
+            st.warning("Koi filter rule set nahi hai — Include / Exclude / TLD / Junk mein se kam az kam ek select karein.")
+        else:
+            dfp_rows, dfp_seen = [], set()
+            for u in dfp_items:
+                ok, why = domain_filter_check(u, dfp_cfg)
+                rd = get_root_domain(u)
+                if ok and dfp_unique:
+                    if rd in dfp_seen:
+                        ok, why = False, "Duplicate root domain"
+                    else:
+                        dfp_seen.add(rd)
+                dfp_rows.append({
+                    "URL": u, "Root Domain": rd, "Host": get_host(u),
+                    "TLD": rd.split(".", 1)[1] if "." in rd else "",
+                    "Status": "Kept" if ok else "Removed",
+                    "Reason": "Passed all rules" if ok else why,
+                })
+            st.session_state.domain_filter_df = pd.DataFrame(dfp_rows)
+            st.session_state.domain_filter_label = dfp_label
+            _n_kept = sum(1 for r in dfp_rows if r["Status"] == "Kept")
+            record_scan_history("Domain Filter", dfp_label, _n_kept, len(dfp_rows) - _n_kept)
+            st.success(f"{len(dfp_rows)} URLs process hue — {_n_kept} kept, {len(dfp_rows) - _n_kept} removed.")
+
+    if st.session_state.domain_filter_df is not None:
+        dfp_res = st.session_state.domain_filter_df
+        dfp_kept = dfp_res[dfp_res["Status"] == "Kept"].drop(columns=["Status", "Reason"]).reset_index(drop=True)
+        dfp_removed = dfp_res[dfp_res["Status"] == "Removed"].drop(columns=["Status"]).reset_index(drop=True)
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Total Processed", len(dfp_res))
+        m2.metric("✅ Kept", len(dfp_kept))
+        m3.metric("🗑️ Removed", len(dfp_removed))
+        m4.metric("Kept %", f"{(len(dfp_kept) / len(dfp_res) * 100):.0f}%" if len(dfp_res) else "0%")
+        with st.container(border=True):
+            with st.expander("🚫 Result se domains seedha My Blacklist mein daalein"):
+                st.multiselect(
+                    "Root domains select karein (kept list se)", sorted(dfp_kept["Root Domain"].dropna().unique()),
+                    key="dfp_quick_pick",
+                )
+                st.button("🚫 Add selected to My Blacklist", use_container_width=True, key="dfp_quick_btn",
+                          on_click=bl_cb_add_picked, args=("dfp_quick_pick",))
+            dfp_blk = dfp_removed[dfp_removed["Reason"] == "My blacklist"].reset_index(drop=True)
+            tab_kept, tab_rem, tab_blk = st.tabs([
+                f"✅ Kept ({len(dfp_kept)})", f"🗑️ Removed ({len(dfp_removed)})", f"🚫 Blacklisted ({len(dfp_blk)})",
+            ])
+            with tab_kept:
+                st.dataframe(dfp_kept, use_container_width=True, hide_index=True)
+                render_filtered_list_block(dfp_kept, "dfp_kept", "domain_filter_kept", "Domain Filter - Kept")
+                email_report_panel(dfp_kept, "dfp_kept_email", default_filename="domain_filter_kept.xlsx")
+            with tab_rem:
+                st.caption("Saari hatai gayi sites — WhatsApp / Docs links, junk, TLD, exclude aur blacklist sab, wajah ke saath.")
+                if not dfp_removed.empty:
+                    with st.expander("Removal reasons summary", expanded=True):
+                        _rs = dfp_removed["Reason"].value_counts().rename_axis("Reason").reset_index(name="Count")
+                        st.dataframe(_rs, use_container_width=True, hide_index=True)
+                st.dataframe(dfp_removed, use_container_width=True, hide_index=True)
+                render_filtered_list_block(dfp_removed, "dfp_removed", "domain_filter_removed", "Domain Filter - Removed")
+            with tab_blk:
+                st.caption("Ye woh sites hain jo aapki saved blacklist ki wajah se nikali gayin.")
+                st.dataframe(dfp_blk, use_container_width=True, hide_index=True)
+                render_filtered_list_block(dfp_blk, "dfp_blk", "domain_filter_blacklisted", "Domain Filter - Blacklisted")
+
+# =========================================================
 # 19B. PAGE: KEYWORD RESEARCH
 # =========================================================
 elif page == "🔑 Keyword Research":
@@ -3916,6 +4347,12 @@ elif page == "📧 Email Extraction":
         with o3:
             workers = st.number_input("Sites ek saath (slow & safe = 2 se 3)", 1, 10, 3, disabled=use_browser)
         dedupe_root = st.checkbox("Ek root domain ko sirf ek dafa scan karo", value=True)
+        pre_domain_cfg = render_domain_filter_panel(
+            "em_pre",
+            title="🌐 Domain Filter — scan se pehle (junk / unwanted sites skip karo)",
+            help_text="Yahan ki settings scan shuru hone se pehle URL list par lagti hain, is se time bachta hai. "
+                      "Priority: My blacklist → Exclude list → Junk domains → TLD rule → Include list.",
+        )
 
         # Optional proxy is applied only while Email Extraction is running.
         proxy_input = st.text_input(
@@ -3934,6 +4371,18 @@ elif page == "📧 Email Extraction":
         )
 
         if st.button("🐢 Start Deep Email Extraction", type="primary", use_container_width=True):
+            if pre_domain_cfg["active"] and urls:
+                urls, skipped_by_domain = filter_urls_by_domain(urls, pre_domain_cfg)
+                if skipped_by_domain:
+                    st.warning(
+                        f"🌐 Domain filter ne {len(skipped_by_domain)} site(s) scan se hata di. "
+                        "Agar saari sites hat gayi hain to filter dheela karein."
+                    )
+                    with st.expander(f"Skipped sites ({len(skipped_by_domain)})"):
+                        st.dataframe(
+                            pd.DataFrame(skipped_by_domain, columns=["Website", "Reason"]),
+                            use_container_width=True, hide_index=True,
+                        )
             if dedupe_root:
                 seen, uniq = set(), []
                 for u in urls:
@@ -4076,6 +4525,8 @@ elif page == "📧 Email Extraction":
             with sc2:
                 sort_dir = st.radio("Sort Order", ["Top to Bottom", "Bottom to Top"], horizontal=True, key="em_sort_dir")
 
+            post_domain_cfg = render_domain_filter_panel("em_post")
+
             display_email_df = email_df.copy()
             if only_with_emails:
                 display_email_df = display_email_df[display_email_df["Email Count"] > 0]
@@ -4089,6 +4540,11 @@ elif page == "📧 Email Extraction":
                 display_email_df = display_email_df[display_email_df["Site Type"].isin(site_type_filter)]
             if live_status_filter:
                 display_email_df = display_email_df[display_email_df["Site Status"].isin(live_status_filter)]
+            display_email_df, _dom_removed = apply_domain_filter_df(
+                display_email_df, post_domain_cfg, ["Root Domain", "Website"]
+            )
+            if _dom_removed:
+                st.caption(f"🌐 Domain filter ne {sum(_dom_removed.values())} site(s) hide ki — {format_filter_reasons(_dom_removed)}")
             if search_q.strip():
                 ql = search_q.strip().lower()
                 display_email_df = display_email_df[display_email_df.astype(str).apply(lambda r: ql in " ".join(r).lower(), axis=1)]
@@ -4360,6 +4816,7 @@ elif page == "🧰 Email Filters":
             )
             sort_desc = st.checkbox("Descending order", value=False, key="email_filter_sort_desc")
             search_text = st.text_input("🔎 Search website / email", key="email_filter_search_text")
+            ef_domain_cfg = render_domain_filter_panel("ef")
 
             def _sort_key(rec):
                 if sort_choice == "Default Order":
@@ -4378,6 +4835,17 @@ elif page == "🧰 Email Filters":
                     or q in rec["Best Email"].lower()
                     or any(q in e for cat in category_order for e in rec["categories"].get(cat, []))
                 ]
+            if ef_domain_cfg["active"]:
+                _kept_records, _ef_reasons = [], Counter()
+                for rec in visible_records:
+                    _ok, _why = domain_filter_check(rec["Website URL"], ef_domain_cfg)
+                    if _ok:
+                        _kept_records.append(rec)
+                    else:
+                        _ef_reasons[_why] += 1
+                visible_records = _kept_records
+                if _ef_reasons:
+                    st.caption(f"🌐 Domain filter ne {sum(_ef_reasons.values())} website(s) hide ki — {format_filter_reasons(_ef_reasons)}")
             if sort_choice != "Default Order":
                 visible_records.sort(key=_sort_key)
 
@@ -5083,6 +5551,12 @@ elif page == "📊 Reports Center":
             st.markdown("### ⚔️ Competitor SEO Audit Report")
             st.dataframe(st.session_state.comp_audit_df, use_container_width=True, hide_index=True)
             render_export_buttons(st.session_state.comp_audit_df, "rc_comp_audit", "Competitor SEO Audit", key_prefix="rc_ca")
+        if st.session_state.domain_filter_df is not None:
+            has_any = True
+            st.divider()
+            st.markdown("### 🧹 Domain Filter Report")
+            st.dataframe(st.session_state.domain_filter_df, use_container_width=True, hide_index=True)
+            render_export_buttons(st.session_state.domain_filter_df, "rc_domain_filter", "Domain Filter", key_prefix="rc_df")
         if not has_any:
             st.info("No reports generated yet. Start a scan from any tool to see reports here.")
 
